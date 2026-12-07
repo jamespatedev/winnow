@@ -21,14 +21,18 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-latest
+    # The public repo (the export copies this file) builds and releases the iPhone app on GitHub's Macs. This private
+    # repo builds on every push to main (and by hand) on the self-hosted mac-runner Mac mini, never for tags: releases
+    # come from the public repo.
+    if: github.repository == 'jamespatedev/winnow' || github.ref_type != 'tag'
+    runs-on: ${{ github.repository == 'jamespatedev/winnow-desktop' && fromJSON('["self-hosted", "macOS"]') || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.44.0
+          flutter-version: 3.50.2
           channel: stable
           cache: true
 
@@ -48,9 +52,23 @@ jobs:
 
       - run: flutter pub get
 
+      # A simulator of its own for this run (newest iOS runtime, newest iPhone), deleted at the end: on the Mac mini
+      # simulators persist, so sharing one would pile up sample media and leave it running.
       - name: Simulator with sample media and photo access
         run: |
-          sim=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          read -r runtime device < <(xcrun simctl list -j runtimes devicetypes | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)
+          rt = [r for r in d['runtimes'] if r['isAvailable'] and r['platform'] == 'iOS']
+          rt = max(rt, key=lambda r: [int(x) for x in r['version'].split('.')])
+          names = {t['identifier'] for t in rt.get('supportedDeviceTypes', [])}
+          phones = [t for t in d['devicetypes'] if t.get('productFamily') == 'iPhone' and (not names or t['identifier'] in names)]
+          # A standard numbered iPhone (iPhone-17, iPhone-17-Pro...), not a new form factor such as iPhone-Duo.
+          import re
+          plain = [t for t in phones if re.search(r'iPhone-[0-9]+(-Pro(-Max)?)?$', t['identifier'])]
+          print(rt['identifier'], (plain or phones)[-1]['identifier'])")
+          sim=$(xcrun simctl create "winnow-ci-$GITHUB_RUN_ID" "$device" "$runtime")
+          echo "simulator $sim: $device, $runtime"
           xcrun simctl boot "$sim"
           xcrun simctl bootstatus "$sim" -b
           brew install ffmpeg >/dev/null
@@ -85,8 +103,11 @@ jobs:
           out="$RUNNER_TEMP/test.log"; : > "$out"
           xcrun simctl spawn "$SIM" log stream --style compact --predicate 'process == "Runner"' >> "$out" 2>&1 &
           xcrun simctl launch --console-pty "$SIM" photos.winnow >> "$out" 2>&1 &
+          launcher=$!
           for i in $(seq 1 120); do
             grep -qE "All tests passed|Some tests failed|tests? failed" "$out" && break
+            # The launch itself failed (the app never started): stop waiting.
+            kill -0 "$launcher" 2>/dev/null || { wait "$launcher" || { echo "::warning::the app didn't launch"; break; }; }
             sleep 5
           done
           xcrun simctl terminate "$SIM" photos.winnow || true
@@ -104,9 +125,12 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qr "$RUNNER_TEMP/winnow-$WINNOW_VERSION_NAME-ios-unsigned.ipa" Payload)
 
+      # A convenience copy only: a full artifact store (private repos have a quota) shouldn't fail the build.
       - uses: actions/upload-artifact@v4
         if: github.ref_type != 'tag'
+        continue-on-error: true
         with:
+          retention-days: 3
           name: winnow-iOS-${{ env.WINNOW_VERSION_CODE }}
           path: ${{ runner.temp }}/winnow-*.ipa
 
@@ -114,3 +138,7 @@ jobs:
         if: github.ref_type == 'tag'
         with:
           files: ${{ runner.temp }}/winnow-*.ipa
+
+      - name: Delete the simulator
+        if: always() && env.SIM != ''
+        run: xcrun simctl shutdown "$SIM" 2>/dev/null; xcrun simctl delete "$SIM"

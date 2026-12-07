@@ -22,11 +22,11 @@ with a free trial at https://winnow.photos.
 
 ## Install
 - **Android**: Google Play (coming soon), or with
-  [Obtainium](https://github.com/ImranR98/Obtainium): Add app -> `https://github.com/jamesfpate/winnow`. Android 11+.
+  [Obtainium](https://github.com/ImranR98/Obtainium): Add app -> `https://github.com/jamespatedev/winnow`. Android 11+.
 - **iPhone**: early; the release's unsigned `.ipa` sideloads with AltStore or Sideloadly.
 
 ## Build
-Flutter 3.44. `lib/state.dart` holds the app state and logic, `lib/media.dart` the photo library (photo_manager),
+Flutter 3.50 (Material widgets from the `material_ui` package). `lib/state.dart` holds the app state and logic, `lib/media.dart` the photo library (photo_manager),
 `lib/db.dart` local SQLite, one file per integration (`immich.dart`, `gphotos.dart`, `webdav.dart`…), `lib/ui/` the
 screens; native code (Android media management, Apple Photos albums) in `packages/winnow_native`.
 

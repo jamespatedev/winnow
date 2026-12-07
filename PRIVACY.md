@@ -49,6 +49,6 @@ If this policy changes, the new version is posted here with a new date.
 
 ## Contact
 
-Questions about privacy or anything else: [james@winnow.photos](mailto:james@winnow.photos), or an issue at [github.com/jamesfpate/winnow/issues](https://github.com/jamesfpate/winnow/issues).
+Questions about privacy or anything else: [james@winnow.photos](mailto:james@winnow.photos), or an issue at [github.com/jamespatedev/winnow/issues](https://github.com/jamespatedev/winnow/issues).
 
 Also at https://winnow.photos/privacy

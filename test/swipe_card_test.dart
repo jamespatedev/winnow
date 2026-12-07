@@ -1,7 +1,7 @@
 // The swipe card's gestures: one finger swipes (keep / delete), two fingers zoom without swiping, the zoom stays and
 // one finger then moves around the photo, and a double-tap fits it again.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:winnow/state.dart';
 import 'package:winnow/ui/cull.dart';

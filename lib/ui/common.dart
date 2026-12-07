@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
@@ -1345,7 +1345,7 @@ Future<void> showHelp(BuildContext context) => showModalBottomSheet<void>(
       backgroundColor: C.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (c) {
-        String issue(String title, String body) => Uri.https('github.com', '/jamesfpate/winnow/issues/new', {
+        String issue(String title, String body) => Uri.https('github.com', '/jamespatedev/winnow/issues/new', {
               'title': title,
               'body': '$body\n\n---\nWinnow $version · ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
             }).toString();

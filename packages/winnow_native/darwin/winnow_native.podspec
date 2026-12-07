@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.description      = <<-DESC
 Winnow's Apple bits: photo metadata, thumbnails, Trash (macOS); Photos albums (iOS and macOS).
                        DESC
-  s.homepage         = 'https://github.com/jamesfpate/winnow'
+  s.homepage         = 'https://github.com/jamespatedev/winnow'
   s.license          = { :type => 'Proprietary' }
   s.author           = { 'James Pate' => 'james@jamespate.dev' }
 
@@ -25,7 +25,7 @@ Winnow's Apple bits: photo metadata, thumbnails, Trash (macOS); Photos albums (i
   s.ios.dependency 'Flutter'
   s.osx.dependency 'FlutterMacOS'
   s.ios.deployment_target = '13.0'
-  s.osx.deployment_target = '10.15'
+  s.osx.deployment_target = '12.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.frameworks = 'AVFoundation', 'ImageIO', 'CoreGraphics', 'Photos'
   s.swift_version = '5.0'

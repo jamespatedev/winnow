@@ -7,7 +7,7 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 /// Bought through Google Play on Android; elsewhere supporters use GitHub Sponsors.
 class Support {
   static const productId = 'supporter';
-  static const sponsorsUrl = 'https://github.com/sponsors/jamesfpate';
+  static const sponsorsUrl = 'https://github.com/sponsors/jamespatedev';
 
   /// Play billing only on Android; iPhone and computer builds link to GitHub Sponsors.
   static bool get inApp => Platform.isAndroid;

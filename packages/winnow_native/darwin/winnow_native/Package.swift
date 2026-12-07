@@ -7,7 +7,7 @@ let package = Package(
     name: "winnow_native",
     platforms: [
         .iOS("13.0"),
-        .macOS("10.15")
+        .macOS("12.0")
     ],
     products: [
         .library(name: "winnow-native", targets: ["winnow_native"])
