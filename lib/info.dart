@@ -62,6 +62,12 @@ List<String> knownKeywords() {
   return n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!));
 }
 
+/// Whether camera, lens and exposure can be filtered on (on a computer, where scanning reads them; set by AppState).
+var shotFieldsOn = false;
+
+/// The cameras or lenses ([field] 'camera' or 'lens') among the photos, most used first (set by AppState).
+List<String> Function(String field)? knownShotValues;
+
 /// Whether a photo has a description, or a rating or keywords that are showing.
 bool hasDetails(String id) =>
     photoNotes.containsKey(id) ||
@@ -126,9 +132,7 @@ Future<PhotoInfo> _read(Item i) async {
       return p.length == 2 ? (double.tryParse(p[0]) ?? 0) / (double.tryParse(p[1]) ?? 1) : double.tryParse(v);
     }
 
-    final make = s('Image Make'), model = s('Image Model');
-    // "Canon Canon EOS R6" reads better as "Canon EOS R6".
-    final camera = model == null ? make : (make != null && !model.toLowerCase().startsWith(make.split(' ').first.toLowerCase()) ? '$make $model' : model);
+    final camera = cameraName(s('Image Make'), s('Image Model'));
     final f2 = n('EXIF FNumber'), t2 = n('EXIF ExposureTime'), iso = s('EXIF ISOSpeedRatings'), mm = n('EXIF FocalLength');
     final shutter = t2 == null || t2 <= 0 ? null : (t2 >= 1 ? '${t2.toStringAsFixed(t2 < 10 ? 1 : 0)}s' : '1/${(1 / t2).round()}s');
     final exposure = [

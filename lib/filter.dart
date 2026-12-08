@@ -37,12 +37,27 @@ final filterFields = <FilterField>[
   FilterField('rating', 'Rating', FieldKind.number, when: () => ratingsOn),
   FilterField('label', 'Color label', FieldKind.choice,
       options: [for (final (l, _) in colorLabels) (l, l), ('', 'None')], when: () => labelsOn),
+  FilterField('camera', 'Camera', FieldKind.text, when: () => shotFieldsOn),
+  FilterField('lens', 'Lens', FieldKind.text, when: () => shotFieldsOn),
+  FilterField('iso', 'ISO', FieldKind.number, when: () => shotFieldsOn),
+  FilterField('aperture', 'Aperture (ƒ/)', FieldKind.number, when: () => shotFieldsOn),
+  FilterField('shutter', 'Shutter speed', FieldKind.number, unit: 's', when: () => shotFieldsOn),
+  FilterField('focal', 'Focal length', FieldKind.number, unit: 'mm', when: () => shotFieldsOn),
   const FilterField('mp', 'Resolution', FieldKind.number, unit: 'MP'),
   const FilterField('shape', 'Orientation', FieldKind.choice,
       options: [('landscape', 'Landscape'), ('portrait', 'Portrait'), ('square', 'Square')]),
   const FilterField('raw', 'RAW file', FieldKind.choice, options: [('yes', 'Has one'), ('no', 'Has none')]),
   const FilterField('length', 'Video length', FieldKind.number, unit: 's'),
 ];
+
+/// A number as typed: "2.8", "400", or a fraction like a shutter speed ("1/250").
+double? parseNumber(String v) {
+  final t = v.trim().replaceAll(',', '.');
+  final slash = t.indexOf('/');
+  if (slash < 0) return double.tryParse(t);
+  final a = double.tryParse(t.substring(0, slash).trim()), b = double.tryParse(t.substring(slash + 1).trim());
+  return a == null || b == null || b == 0 ? null : a / b;
+}
 
 FilterField fieldOf(String id) => filterFields.firstWhere((f) => f.id == id, orElse: () => filterFields.first);
 
@@ -104,7 +119,17 @@ class FilterRule {
           'name' => [i.name],
           'folder' => [i.bucket],
           'album' => [album?.call(i) ?? ''],
-          _ => [photoNotes[i.id] ?? '', ...?photoKeywords[i.id], i.name, i.bucket, album?.call(i) ?? ''],
+          'camera' => [i.shot?.camera ?? ''],
+          'lens' => [i.shot?.lens ?? ''],
+          _ => [
+              photoNotes[i.id] ?? '',
+              ...?photoKeywords[i.id],
+              i.name,
+              i.bucket,
+              album?.call(i) ?? '',
+              i.shot?.camera ?? '',
+              i.shot?.lens ?? '',
+            ],
         }.map((t) => t.toLowerCase()).toList();
         final q = value.toLowerCase().trim();
         return switch (op) {
@@ -137,15 +162,26 @@ class FilterRule {
         final n = switch (field) {
           'rating' => (photoRatings[i.id] ?? 0).toDouble(),
           'mp' => i.width > 0 && i.height > 0 ? i.width * i.height / 1e6 : null,
+          'iso' => i.shot?.iso?.toDouble(),
+          'aperture' => i.shot?.aperture,
+          'shutter' => i.shot?.exposure,
+          'focal' => i.shot?.focal,
           _ => i.isVideo ? i.duration.toDouble() : null,
         };
-        final a = double.tryParse(value), b = double.tryParse(value2);
+        final a = parseNumber(value), b = parseNumber(value2);
         if (n == null || a == null) return false;
+        // "is" allows for rounding: 12 MP, ƒ/2.8 (stored 2.79…), 1/250 s (stored 0.004 or 1/256), 50 mm.
+        final near = switch (field) {
+          'mp' || 'focal' => 0.5,
+          'aperture' => 0.06,
+          'shutter' => a * 0.04,
+          _ => 0.0,
+        };
         return switch (op) {
-          'max' => n <= a,
-          'eq' => field == 'mp' ? (n - a).abs() < 0.5 : n == a,
+          'max' => n <= a + near,
+          'eq' => (n - a).abs() <= near,
           'between' => b != null && n >= (a < b ? a : b) && n <= (a < b ? b : a),
-          _ => n >= a,
+          _ => n >= a - near,
         };
       case FieldKind.date:
         final a = int.tryParse(value), b = int.tryParse(value2);

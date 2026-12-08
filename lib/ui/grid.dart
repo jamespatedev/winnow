@@ -742,6 +742,7 @@ class _ViewerState extends State<Viewer> {
                                       play: playing == list[i].id,
                                       onStop: () => setState(() => playing = null),
                                       caption: !zoomed),
+                                  if (desktopFeatures != null) Positioned.fill(child: desktopFeatures!.peakingOverlay(list[i])),
                                   if (desktopFeatures != null) Positioned.fill(child: desktopFeatures!.clippingOverlay(list[i])),
                                 ]),
                               ),
@@ -924,6 +925,18 @@ class _RuleRow extends StatelessWidget {
           decoration: InputDecoration(hintText: hint, isDense: true, suffixText: suffix.isEmpty ? null : suffix),
           onChanged: on,
         );
+    // Typing, with what's already in the photos offered.
+    Widget suggest(String v, String hint, List<String> Function() known, ValueChanged<String> on) => Autocomplete<String>(
+          initialValue: TextEditingValue(text: v),
+          optionsBuilder: (t) => known().where((k) => k.toLowerCase().contains(t.text.toLowerCase())).take(8),
+          onSelected: on,
+          fieldViewBuilder: (_, ctl, focus, _) => TextField(
+            controller: ctl,
+            focusNode: focus,
+            decoration: InputDecoration(hintText: hint, isDense: true),
+            onChanged: on,
+          ),
+        );
     Widget date(String v, ValueChanged<String> on) => Btn(
           v.isEmpty ? 'Pick a date' : dayOf(int.parse(v)),
           icon: Icons.calendar_today_outlined,
@@ -943,18 +956,10 @@ class _RuleRow extends StatelessWidget {
           FieldKind.date => date(v, on),
           FieldKind.number when rule.field == 'rating' =>
             _menu(v.isEmpty ? '' : v, [('', 'Stars…'), for (var n = 0; n <= 5; n++) ('$n', n == 0 ? 'Unrated' : stars(n))], on),
-          FieldKind.number => text(v, 'Number', on, number: true, suffix: f.unit),
-          FieldKind.words => Autocomplete<String>(
-              initialValue: TextEditingValue(text: v),
-              optionsBuilder: (t) => knownKeywords().where((k) => k.toLowerCase().contains(t.text.toLowerCase())).take(8),
-              onSelected: on,
-              fieldViewBuilder: (_, ctl, focus, _) => TextField(
-                controller: ctl,
-                focusNode: focus,
-                decoration: const InputDecoration(hintText: 'Keyword', isDense: true),
-                onChanged: on,
-              ),
-            ),
+          FieldKind.number => text(v, rule.field == 'shutter' ? '1/250' : 'Number', on, number: rule.field != 'shutter', suffix: f.unit),
+          FieldKind.words => suggest(v, 'Keyword', knownKeywords, on),
+          FieldKind.text when rule.field == 'camera' || rule.field == 'lens' =>
+            suggest(v, f.label, () => knownShotValues?.call(rule.field) ?? const [], on),
           FieldKind.text => text(v, 'Text', on),
         };
 

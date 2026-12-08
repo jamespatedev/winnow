@@ -54,4 +54,31 @@ void main() {
     expect(f.matching(any: true).matches(v), isFalse);
     expect(const PhotoFilter().matches(v), isTrue);
   });
+
+  test('camera, lens and exposure', () {
+    final r5 = Item.file('/x/IMG_3.JPG',
+        taken: 0,
+        bucket: 'Camera',
+        shot: Shot.fromRow({'make': 'Canon', 'model': 'Canon EOS R5', 'lens': 'RF50mm F1.8 STM', 'iso': 3200, 'fn': 1.8, 'exp': 1 / 250, 'fl': 50.0}));
+    expect(r5.shot!.camera, 'Canon EOS R5');
+    expect(Shot.fromRow({'make': 'SONY', 'model': 'ILCE-7M3'})!.camera, 'SONY ILCE-7M3');
+    expect(Shot.fromRow({'size': 1}), isNull);
+    expect(m(FilterRule('camera', 'contains', 'eos r5'), r5), isTrue);
+    expect(m(FilterRule('lens', 'starts', 'rf50'), r5), isTrue);
+    expect(m(FilterRule('text', 'contains', 'rf50mm'), r5), isTrue);
+    expect(m(FilterRule('iso', 'min', '1600'), r5), isTrue);
+    expect(m(FilterRule('iso', 'max', '800'), r5), isFalse);
+    expect(m(FilterRule('aperture', 'max', '2.8'), r5), isTrue);
+    expect(m(FilterRule('aperture', 'eq', '1.8'), r5), isTrue);
+    expect(m(FilterRule('shutter', 'eq', '1/250'), r5), isTrue);
+    expect(m(FilterRule('shutter', 'max', '1/500'), r5), isFalse);
+    expect(m(FilterRule('shutter', 'between', '1/1000', '1/60'), r5), isTrue);
+    expect(m(FilterRule('focal', 'eq', '50'), r5), isTrue);
+    // Unknown: no match either way.
+    expect(m(FilterRule('iso', 'min', '100'), a), isFalse);
+    expect(m(FilterRule('camera', 'empty'), a), isTrue);
+    expect(parseNumber(' 1/250 '), closeTo(0.004, 1e-9));
+    expect(parseNumber('2,8'), 2.8);
+    expect(parseNumber('1/0'), isNull);
+  });
 }

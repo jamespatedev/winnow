@@ -13,21 +13,25 @@ import 'models.dart';
 /// A photo in a file store: where it is now ([fileId] is the store's id for it; path-based stores use the path), and
 /// the album it was filed under (for stores that also keep albums, like Nextcloud Photos).
 class FileRecord {
-  FileRecord({required this.id, required this.fileId, required this.fileName, this.album});
+  FileRecord({required this.id, required this.fileId, required this.fileName, this.album, this.stamp});
 
   final String id;
   final String fileId;
   final String fileName;
   final String? album;
 
+  /// For an .xmp sidecar: its size and modification time when uploaded ("size:mtime"), so an edited one goes up again.
+  final String? stamp;
+
   Map<String, Object?> toJson() =>
-      {'id': id, 'fileId': fileId, 'fileName': fileName, if (album != null) 'album': album};
+      {'id': id, 'fileId': fileId, 'fileName': fileName, if (album != null) 'album': album, if (stamp != null) 'stamp': stamp};
 
   static FileRecord fromJson(Map<String, Object?> j) => FileRecord(
         id: '${j['id']}',
         fileId: j['fileId'] as String,
         fileName: j['fileName'] as String,
         album: j['album'] as String?,
+        stamp: j['stamp'] as String?,
       );
 }
 

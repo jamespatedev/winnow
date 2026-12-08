@@ -24,6 +24,7 @@ import 'version.dart';
 import 'info.dart';
 import 'desktop.dart';
 import 'dupes.dart';
+import 'best.dart';
 import 'filter.dart';
 
 enum Screen { loading, access, start, cull, grid, explore, trash, settings, immich, store, google, error }
@@ -84,6 +85,9 @@ class AppState extends ChangeNotifier {
   // Settings (meta table).
   int groupGap = 5;
   bool bursts = true;
+
+  /// Suggest the best photo of each burst (best.dart).
+  bool bestShot = true;
   bool checkDefault = true;
   bool autoTrash = true;
   bool gridAutoTrash = false;
@@ -234,6 +238,7 @@ class AppState extends ChangeNotifier {
     bursts = (m['bursts'] as bool?) ?? groupGap != 0;
     if (groupGap == 0) groupGap = 5;
     checkDefault = (m['burstChecked'] as bool?) ?? true;
+    bestShot = (m['bestShot'] as bool?) ?? true;
     autoTrash = (m['autoTrash'] as bool?) ?? true;
     gridAutoTrash = (m['gridAutoTrash'] as bool?) ?? false;
     newestFirst = (m['newestFirst'] as bool?) ?? false;
@@ -246,6 +251,14 @@ class AppState extends ChangeNotifier {
     imported = ((m['imported'] as List?) ?? []).cast<String>().toSet();
     infoFields = ((m['photoInfo'] as List?)?.cast<String>() ?? ['date', 'time']).toSet();
     saveNote = setNote;
+    knownShotValues = (field) {
+      final n = <String, int>{};
+      for (final i in items) {
+        final v = field == 'camera' ? i.shot?.camera : i.shot?.lens;
+        if (v != null) n[v] = (n[v] ?? 0) + 1;
+      }
+      return n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!));
+    };
     saveRating = setRating;
     rotatePhotos = rotate;
     saveKeywords = setKeywords;
@@ -338,6 +351,12 @@ class AppState extends ChangeNotifier {
     });
     final records = {for (final j in await db.all('decisions')) DecisionRecord.fromJson(j)};
     _notes = {for (final j in await db.all('notes')) '${j['id']}': j};
+    if (_scores.isEmpty) {
+      for (final j in await db.all('bestshot')) {
+        final s = ShotScore.fromJson(j);
+        if (s != null) _scores['${j['id']}'] = s;
+      }
+    }
     _notesChanged();
     final map = {for (final r in records) r.id: r};
     final listed = {for (final i in all) i.id};
@@ -351,12 +370,14 @@ class AppState extends ChangeNotifier {
     all.sort(_byOrder);
     items = all;
     byId = {for (final i in all) i.id: i};
+    shotFieldsOn = media.useFolders;
     decided = map;
     final queued = {for (final i in queue) i.id};
     // Keep the current order (including "Later" moves). New photos join at the end oldest-first, at the front newest-first.
     final kept = queue.where((i) => listed.contains(i.id) && inCull(i)).toList();
     final fresh = all.where((i) => !queued.contains(i.id) && inCull(i)).toList();
     queue = newestFirst && kept.isNotEmpty ? [...fresh, ...kept] : [...kept, ...fresh];
+    await _importSidecars();
     changed();
   }
 
@@ -405,7 +426,15 @@ class AppState extends ChangeNotifier {
   static List<String> _keywords(Map<String, Object?> n) => ((n['keywords'] as List?) ?? const []).cast<String>();
 
   Future<void> _saveDetails(String id, Map<String, Object?> change) async {
-    final was = _notes[id] ?? {'id': id, 'text': ''};
+    var was = _notes[id] ?? {'id': id, 'text': ''};
+    final item = media.useFolders && xmpOn ? byId[id] : null;
+    // A sidecar edited elsewhere since the last scan: take that in first, so writing this change keeps it.
+    if (item != null && desktopFeatures != null) {
+      try {
+        final x = (await desktopFeatures!.readSidecars([item], db))[id];
+        if (x != null) was = {...was, ..._sidecarChange(was, x)};
+      } catch (_) {}
+    }
     final n = <String, Object?>{...was, ...change, 'synced': {...?(was['synced'] as Map?)}};
     _notes = {..._notes, id: n};
     _notesChanged();
@@ -413,7 +442,6 @@ class AppState extends ChangeNotifier {
     changed();
     scheduleSync();
     // On a computer, into the photo's .xmp sidecar too, for Lightroom, darktable and the rest.
-    final item = media.useFolders && xmpOn ? items.where((i) => i.id == id).firstOrNull : null;
     if (item != null) {
       try {
         await desktopFeatures?.writeSidecar(item, text: n['text'] as String? ?? '', rating: _rating(n), keywords: _keywords(n), label: _label(n));
@@ -454,14 +482,21 @@ class AppState extends ChangeNotifier {
   Future<void> setLabelsOn(bool on) async {
     labelsOn = on;
     await _set('labels', on);
+    if (on) await _importSidecars(all: true);
     changed();
   }
 
-  Future<void> setKeywords(String id, List<String> keywords) async {
+  /// Trimmed, without empties or repeats (ignoring case).
+  static List<String> _cleanKeywords(Iterable<String> keywords) {
     final clean = <String>[];
     for (final k in keywords.map((k) => k.trim()).where((k) => k.isNotEmpty)) {
       if (!clean.any((c) => c.toLowerCase() == k.toLowerCase())) clean.add(k);
     }
+    return clean;
+  }
+
+  Future<void> setKeywords(String id, List<String> keywords) async {
+    final clean = _cleanKeywords(keywords);
     if ((_notes[id] == null ? const <String>[] : _keywords(_notes[id]!)).join('\n') == clean.join('\n')) return;
     await _saveDetails(id, {'keywords': clean});
   }
@@ -469,16 +504,60 @@ class AppState extends ChangeNotifier {
   Future<void> setRatingsOn(bool on) async {
     ratingsOn = on;
     await _set('ratings', on);
+    if (on) await _importSidecars(all: true);
     changed();
   }
 
-  /// On a computer: write ratings, keywords and descriptions into each photo's .xmp sidecar.
+  /// On a computer: read ratings, labels, keywords and descriptions from each photo's .xmp sidecar, and write them
+  /// into it.
   bool xmpOn = true;
 
   Future<void> setXmpOn(bool on) async {
     xmpOn = on;
     await _set('xmp', on);
+    if (on) await _importSidecars(all: true);
     changed();
+  }
+
+  /// Takes in what photos' .xmp sidecars say (set in Lightroom, Capture One, darktable…): a sidecar Winnow reads for
+  /// the first time ([all]: every one) only fills in what the photo has nothing for here; one changed since it was
+  /// last read replaces it. Only the details that are on (description always). Not written back to the sidecar; the
+  /// integrations get it at the next sync.
+  Future<void> _importSidecars({bool all = false}) async {
+    final d = desktopFeatures;
+    if (d == null || !media.useFolders || !xmpOn) return;
+    final Map<String, SidecarDetails> found;
+    try {
+      found = await d.readSidecars(items, db, all: all);
+    } catch (_) {
+      return;
+    }
+    final rows = <String, Map<String, Object?>>{};
+    for (final MapEntry(key: id, value: x) in found.entries) {
+      final was = _notes[id] ?? {'id': id, 'text': ''};
+      final change = _sidecarChange(was, x);
+      if (change.isNotEmpty) rows[id] = {...was, ...change, 'synced': {...?(was['synced'] as Map?)}};
+    }
+    if (rows.isEmpty) return;
+    _notes = {..._notes, ...rows};
+    _notesChanged();
+    await db.putAll('notes', rows);
+    changed();
+    scheduleSync();
+  }
+
+  /// What sidecar details [x] change in note [was]. First read: only what's in the sidecar and missing here. Changed
+  /// since: the sidecar's, cleared ones too. Only the details that are on (description always).
+  Map<String, Object?> _sidecarChange(Map<String, Object?> was, SidecarDetails x) {
+    final keywords = _cleanKeywords(x.keywords);
+    bool take(bool fromEmpty, bool hereEmpty) => !x.first || (!fromEmpty && hereEmpty);
+    return {
+      if (take(x.text.isEmpty, (was['text'] as String? ?? '').isEmpty) && x.text != (was['text'] ?? '')) 'text': x.text,
+      if (ratingsOn && take(x.rating == 0, _rating(was) == 0) && x.rating != _rating(was)) 'rating': x.rating,
+      if (labelsOn && take(x.label.isEmpty, _label(was).isEmpty) && x.label != _label(was)) 'label': x.label,
+      if (keywordsOn && take(keywords.isEmpty, _keywords(was).isEmpty) && keywords.join('\n') != _keywords(was).join('\n'))
+        'keywords': keywords,
+    };
   }
 
   /// Rates [items] (the photo on screen, or what's selected in the grid); if they all have [stars], clears it.
@@ -494,8 +573,9 @@ class AppState extends ChangeNotifier {
   /// themselves. Returns what the user should know, or null: ones that couldn't be turned, and the services already
   /// holding a copy (those keep the old orientation; uploading again would make a duplicate).
   Future<String?> rotate(List<Item> items, int turns) async {
-    final photos = items.where((i) => !i.isVideo).toList();
-    if (photos.isEmpty) return items.isEmpty ? null : "Videos can't be rotated";
+    // Videos only on a computer (their header's rotation); on the phone, photos.
+    final photos = items.where((i) => !i.isVideo || media.canRotate(i)).toList();
+    if (photos.isEmpty) return items.isEmpty ? null : "Videos can't be rotated here";
     var not = 0, denied = false;
     final done = <Item>[];
     for (final i in photos) {
@@ -542,6 +622,7 @@ class AppState extends ChangeNotifier {
   Future<void> setKeywordsOn(bool on) async {
     keywordsOn = on;
     await _set('keywords', on);
+    if (on) await _importSidecars(all: true);
     changed();
   }
 
@@ -654,6 +735,55 @@ class AppState extends ChangeNotifier {
   void setFocus(int i) {
     focus = i;
     changed();
+  }
+
+  /// Measured photos (best.dart), by id; kept in the `bestshot` table.
+  final _scores = <String, ShotScore>{};
+  final _scoring = <String>{};
+
+  /// The best photo of burst [g] and why, once its photos are measured (null until then, when best shot is off, or
+  /// when none is clearly ahead). Measuring starts on the first call.
+  ({String id, String reason})? bestOf(List<Item> g) {
+    if (!bestShot || g.length < 2) return null;
+    final todo = g.where((i) => !i.isVideo && !_scores.containsKey(i.id)).toList();
+    if (todo.isNotEmpty) {
+      _measure(todo);
+      return null;
+    }
+    final p = bestOfScores([for (final i in g) _scores[i.id]]);
+    return p == null ? null : (id: g[p.index].id, reason: p.reason);
+  }
+
+  Future<void> _measure(List<Item> items) async {
+    final todo = items.where((i) => _scoring.add(i.id)).toList();
+    if (todo.isEmpty) return;
+    final rows = <String, Object?>{};
+    for (final i in todo) {
+      final s = await scoreOf(i);
+      // Unreadable: a zero score, so the burst still gets a pick from the rest (and it isn't tried again).
+      _scores[i.id] = s ?? const ShotScore(0, 0);
+      if (s != null) rows[i.id] = s.toJson(i.id);
+    }
+    _scoring.removeAll(todo);
+    if (rows.isNotEmpty && _db != null) await db.putAll('bestshot', rows);
+    changed();
+  }
+
+  /// Checks only the burst's best photo (and shows it), so Keep keeps it and, with "unchecked get the opposite",
+  /// deletes the rest; undoable like any burst decision.
+  void pickBest() {
+    final g = group;
+    final best = bestOf(g);
+    if (best == null) return;
+    flipped = {for (final i in g) if ((i.id == best.id) != checkDefault) i.id};
+    focus = g.indexWhere((i) => i.id == best.id);
+    changed();
+  }
+
+  Future<void> setBestShot(bool on) {
+    bestShot = on;
+    changed();
+    return _set('bestShot', on);
   }
 
   List<Item> get pendingTrash =>
@@ -2240,13 +2370,31 @@ class AppState extends ChangeNotifier {
     return d != null && d.decision == Decision.keep && d.albumId != null && (videos || !i.isVideo);
   }
 
-  /// Kept, filed photos a file store doesn't have at their current path yet.
+  /// Kept, filed photos a file store doesn't have at their current path yet, and sidecars edited since they went up.
   List<Item> _pendingFiles(Map<String, FileRecord> recs, String prefix, bool videos, bool raw) =>
       _syncItems(raw, sidecars: true).where((i) {
         if (!_keptFiled(i, videos)) return false;
         final r = recs[i.id];
-        return r == null || !_fileAt(r, i, _dec(i.id)!.albumId!, prefix);
+        return r == null || !_fileAt(r, i, _dec(i.id)!.albumId!, prefix) || _sidecarEdited(i, r);
       }).toList();
+
+  /// An .xmp sidecar's size and modification time ("size:mtime"), or null (not a sidecar, or gone).
+  static String? _stamp(Item i) {
+    final f = i.path;
+    if (f == null || !isSidecarPath(f)) return null;
+    try {
+      final st = File(f).statSync();
+      return st.type == FileSystemEntityType.notFound ? null : '${st.size}:${st.modified.millisecondsSinceEpoch}';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether sidecar [i] changed since [r] went up (one uploaded before Winnow kept track goes up once more).
+  static bool _sidecarEdited(Item i, FileRecord r) {
+    final now = _stamp(i);
+    return now != null && now != r.stamp;
+  }
 
   /// Whether [r] is already where [i] belongs (its album's folder, with or without the clash suffix).
   bool _fileAt(FileRecord r, Item i, String albumId, String prefix) {
@@ -2634,6 +2782,17 @@ class AppState extends ChangeNotifier {
         final inDir = await there(dir);
         final old = recs[item.id];
         String fileId;
+        var stamp = _stamp(item);
+        if (old != null && _fileAt(old, item, album.id, c.folder)) {
+          // In place already, only edited (an .xmp sidecar): upload over it.
+          final newId = await api.upload(item, old.fileName);
+          final rec = FileRecord(id: item.id, fileId: newId, fileName: old.fileName, album: old.album, stamp: stamp);
+          recs[item.id] = rec;
+          await db.put(table, rec.id, rec.toJson());
+          _done++;
+          _status(todo.length - ++here);
+          continue;
+        }
         final match = old == null ? await _alreadyThere(api, item, inDir.values, taken) : null;
         if (match != null) {
           // The same file is already there (an earlier upload, another device): keep it, don't upload a copy.
@@ -2647,12 +2806,14 @@ class AppState extends ChangeNotifier {
             name = withSuffix(storePath(c.folder, album, item.name), '${clashTag(item.id)}_$k');
           }
           fileId = old == null ? await api.upload(item, name) : await api.move(old, name);
+          // A move takes the copy that's there; if the sidecar changed since, the next sync uploads it over that.
+          if (old != null) stamp = old.stamp;
           if (old != null) listed[dirOf(old.fileName)]?.remove(old.fileName.split('/').last);
           inDir[name.split('/').last] = RemoteFile(name, fileId, -1);
         }
         if (old != null) taken.remove(old.fileName);
         taken[name] = item.id;
-        final rec = FileRecord(id: item.id, fileId: fileId, fileName: name, album: albumTitle(album));
+        final rec = FileRecord(id: item.id, fileId: fileId, fileName: name, album: albumTitle(album), stamp: stamp);
         await api.filed(rec, old);
         recs[item.id] = rec;
         await db.put(table, rec.id, rec.toJson());

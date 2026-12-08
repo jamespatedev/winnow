@@ -125,6 +125,17 @@ public class WinnowNativePlugin: NSObject, FlutterPlugin {
     if let raw = raw, let date = exifDate(raw, offset: exif["OffsetTimeOriginal" as CFString] as? String) {
       out["taken"] = date.timeIntervalSince1970 * 1000
     }
+    // Camera, lens and exposure, for the filter (folders.dart caches them as make, model, lens, iso, fn, exp, fl).
+    let aux = props[kCGImagePropertyExifAuxDictionary] as? [CFString: Any] ?? [:]
+    if let v = tiff[kCGImagePropertyTIFFMake] as? String { out["make"] = v.trimmingCharacters(in: .whitespaces) }
+    if let v = tiff[kCGImagePropertyTIFFModel] as? String { out["model"] = v.trimmingCharacters(in: .whitespaces) }
+    if let v = exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String {
+      out["lens"] = v.trimmingCharacters(in: .whitespaces)
+    }
+    if let v = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first { out["iso"] = v.doubleValue }
+    if let v = exif[kCGImagePropertyExifFNumber] as? NSNumber { out["fn"] = v.doubleValue }
+    if let v = exif[kCGImagePropertyExifExposureTime] as? NSNumber { out["exp"] = v.doubleValue }
+    if let v = exif[kCGImagePropertyExifFocalLength] as? NSNumber { out["fl"] = v.doubleValue }
     return out
   }
 

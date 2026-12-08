@@ -17,6 +17,11 @@ typedef Update = ({String version, String url, String? sha256, String page});
 /// A memory card (or a camera plugged in as a drive): any mounted volume with a DCIM folder.
 typedef MemoryCard = ({String path, String name});
 
+/// What a photo's .xmp sidecar says (Lightroom, Capture One, darktable, or Winnow itself): its description, rating
+/// (0 none), keywords and color label ('' none). [first]: Winnow hadn't read this sidecar before (so it only fills in
+/// what Winnow doesn't have); otherwise the file changed since, and it wins.
+typedef SidecarDetails = ({String text, int rating, List<String> keywords, String label, bool first});
+
 abstract class DesktopFeatures {
   /// The photos and videos in [roots] (and their subfolders), RAW and sidecar files grouped with their photo.
   Future<List<Item>> scanFolders(List<String> roots, Db db, {void Function(String status)? onProgress});
@@ -34,6 +39,10 @@ abstract class DesktopFeatures {
   /// Writes a photo's description, rating, keywords and label into its .xmp sidecar.
   Future<void> writeSidecar(Item i, {required String text, required int rating, required List<String> keywords, String label = ''});
 
+  /// What the sidecars of [items] say, by photo id: only those new or changed since the last call ([all]: every one,
+  /// as if new).
+  Future<Map<String, SidecarDetails>> readSidecars(List<Item> items, Db db, {bool all = false});
+
   /// Whether a file can be turned losslessly, and turning it by quarter turns clockwise.
   bool canRotatePath(String path);
   Future<bool> rotateFile(Item i, int turns);
@@ -50,6 +59,10 @@ abstract class DesktopFeatures {
   Widget clippingOverlay(Item item);
   Widget histogramBox(Item item);
   void toggleClipping();
+
+  /// Focus peaking over a photo shown full size: its sharpest edges marked; the key toggles it.
+  Widget peakingOverlay(Item item);
+  void togglePeaking();
   void toggleHistogram();
 
   /// The trial is over and there's no license: browsing works, but keeping, deleting, filing and syncing don't.

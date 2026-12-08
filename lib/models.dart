@@ -7,13 +7,20 @@ import 'package:photo_manager/photo_manager.dart';
 class Item {
   Item(AssetEntity this.entity, this.taken, this.bucket)
       : path = null,
+        shot = null,
         extras = const [],
         width = entity.orientatedWidth,
         height = entity.orientatedHeight,
         duration = entity.duration;
 
   Item.file(String this.path,
-      {required this.taken, required this.bucket, this.width = 0, this.height = 0, this.duration = 0, this.extras = const []})
+      {required this.taken,
+      required this.bucket,
+      this.width = 0,
+      this.height = 0,
+      this.duration = 0,
+      this.extras = const [],
+      this.shot})
       : entity = null;
 
   /// A file the same photo came with, as its own item (sync uploads it beside this one).
@@ -24,9 +31,13 @@ class Item {
         width = 0,
         height = 0,
         duration = 0,
+        shot = null,
         extras = const [];
 
   final AssetEntity? entity;
+
+  /// What the camera recorded (on a computer, read while scanning); null when unknown.
+  final Shot? shot;
   final String? path;
 
   /// When it was taken, epoch ms (see media.dart and folders.dart for the fallbacks).
@@ -82,6 +93,49 @@ class Item {
 /// Drops the copies [Item.file] made on the phone.
 void clearFileCache() {
   if (Platform.isAndroid || Platform.isIOS) PhotoManager.clearFileCache();
+}
+
+/// A photo's camera, lens and exposure, from its EXIF.
+class Shot {
+  const Shot({this.camera, this.lens, this.iso, this.aperture, this.exposure, this.focal});
+
+  final String? camera, lens;
+  final int? iso;
+
+  /// f-number (2.8), exposure time in seconds (0.004), focal length in mm.
+  final double? aperture, exposure, focal;
+
+  bool get isEmpty => camera == null && lens == null && iso == null && aperture == null && exposure == null && focal == null;
+
+  /// From the keys folders.dart caches: make, model, lens, iso, fn, exp, fl.
+  static Shot? fromRow(Map<String, Object?> r) {
+    String? s(String k) {
+      final v = (r[k] as String?)?.trim();
+      return v == null || v.isEmpty ? null : v;
+    }
+
+    double? d(String k) {
+      final v = (r[k] as num?)?.toDouble();
+      return v == null || v <= 0 ? null : v;
+    }
+
+    final shot = Shot(
+      camera: cameraName(s('make'), s('model')),
+      lens: s('lens'),
+      iso: d('iso')?.round(),
+      aperture: d('fn'),
+      exposure: d('exp'),
+      focal: d('fl'),
+    );
+    return shot.isEmpty ? null : shot;
+  }
+}
+
+/// "Canon" + "Canon EOS R6" reads better as "Canon EOS R6"; "SONY" + "ILCE-7M3" stays both.
+String? cameraName(String? make, String? model) {
+  if (model == null || model.isEmpty) return make == null || make.isEmpty ? null : make;
+  if (make == null || make.isEmpty || model.toLowerCase().startsWith(make.split(' ').first.toLowerCase())) return model;
+  return '$make $model';
 }
 
 const imageTypes = {'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'gif', 'tif', 'tiff', 'avif', ...rawTypes};

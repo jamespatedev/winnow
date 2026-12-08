@@ -100,6 +100,7 @@ class _CullScreenState extends State<CullScreen> {
                   final cur = s.current;
                   if (cur != null) FullView.open(context, s.group, cur);
                 }),
+                ('review.best', s.pickBest),
                 ('review.compare', () {
                   // A burst, its shots side by side (desktop).
                   if (media.desktop && s.group.length > 1) desktopFeatures?.openCompare(context, s, s.group);
@@ -239,6 +240,7 @@ class _CullScreenState extends State<CullScreen> {
         PlayButton(seconds: cur.duration, onTap: () => setState(() => playing = cur.id)),
     ]);
     if (!s.isGroup) return large;
+    final best = s.bestOf(g);
     return LayoutBuilder(builder: (context, box) {
       final gridH = box.maxHeight * s.gridFrac;
       return Column(children: [
@@ -259,15 +261,28 @@ class _CullScreenState extends State<CullScreen> {
                 left: 0,
                 child: Text('${sel.length} of ${g.length} selected', style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
-              // Check / uncheck the whole burst.
               Positioned(
                 right: 0,
-                child: TextButton.icon(
-                  onPressed: () => s.setAllChecked(sel.length != g.length),
-                  icon: Icon(sel.length == g.length ? Icons.remove_done : Icons.done_all, size: 18),
-                  label: Text(sel.length == g.length ? 'Uncheck all' : 'Check all'),
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: C.accent),
-                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  // Check only the suggested best one.
+                  if (best != null)
+                    Tooltip(
+                      message: '${best.reason}: check only it${keyHint('review.best')}',
+                      child: TextButton.icon(
+                        onPressed: s.pickBest,
+                        icon: const Icon(Icons.auto_awesome, size: 18),
+                        label: const Text('Best'),
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: C.accent),
+                      ),
+                    ),
+                  // Check / uncheck the whole burst.
+                  TextButton.icon(
+                    onPressed: () => s.setAllChecked(sel.length != g.length),
+                    icon: Icon(sel.length == g.length ? Icons.remove_done : Icons.done_all, size: 18),
+                    label: Text(sel.length == g.length ? 'Uncheck all' : 'Check all'),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: C.accent),
+                  ),
+                ]),
               ),
             ]),
           ),
@@ -286,7 +301,7 @@ class _CullScreenState extends State<CullScreen> {
                   child: Row(children: [
                     for (final (n, item) in row.items.indexed) ...[
                       if (n > 0) const SizedBox(width: 3),
-                      _burstCell(item, row.h, g.indexOf(item)),
+                      _burstCell(item, row.h, g.indexOf(item), best: best?.id == item.id ? best!.reason : null),
                     ],
                   ]),
                 ),
@@ -297,7 +312,7 @@ class _CullScreenState extends State<CullScreen> {
     });
   }
 
-  Widget _burstCell(Item item, double h, int i) {
+  Widget _burstCell(Item item, double h, int i, {String? best}) {
     final checked = s.selected.contains(item.id);
     return GestureDetector(
       onTap: () => i == s.focus ? s.toggleCheck(item.id) : s.setFocus(i),
@@ -308,6 +323,7 @@ class _CullScreenState extends State<CullScreen> {
         child: _fx(item, Stack(fit: StackFit.expand, children: [
           PhotoThumb(item, height: h),
           if (item.isVideo) const Positioned(bottom: 6, right: 6, child: VideoBadge()),
+          if (best != null) Positioned(bottom: 5, left: 5, child: BestBadge(reason: best)),
           if (i == s.focus || checked)
             IgnorePointer(
               child: DecoratedBox(
@@ -711,3 +727,24 @@ class CardZoomView extends StatelessWidget {
     );
   }
 }
+
+/// "Best" on the burst photo best.dart suggests, with why on hover or long press.
+class BestBadge extends StatelessWidget {
+  const BestBadge({super.key, required this.reason});
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: reason,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(8)),
+          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.auto_awesome, size: 12, color: C.keep),
+            SizedBox(width: 3),
+            Text('Best', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
+          ]),
+        ),
+      );
+}
+

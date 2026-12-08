@@ -828,6 +828,7 @@ Widget pagerKeys(BuildContext context, PageController pages, Widget child, {Item
       if (keys != null) ...{
         for (final k in keys('full.clipping')) SingleActivator(keyFor(k)): () => desktopFeatures?.toggleClipping(),
         for (final k in keys('full.histogram')) SingleActivator(keyFor(k)): () => desktopFeatures?.toggleHistogram(),
+        for (final k in keys('full.peaking')) SingleActivator(keyFor(k)): () => desktopFeatures?.togglePeaking(),
       },
       if (shown != null && keys != null) ...{
         for (final (a, t) in [('full.rotateRight', 1), ('full.rotateLeft', -1)])
@@ -1194,6 +1195,7 @@ class _FullViewState extends State<FullView> {
         child: SizedBox.expand(
           child: Stack(fit: StackFit.expand, children: [
             Image(image: media.thumbImage(item, 4096), fit: BoxFit.contain, gaplessPlayback: true),
+            if (desktopFeatures != null) desktopFeatures!.peakingOverlay(item),
             if (desktopFeatures != null) desktopFeatures!.clippingOverlay(item),
           ]),
         ),

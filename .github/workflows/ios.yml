@@ -56,17 +56,23 @@ jobs:
       # simulators persist, so sharing one would pile up sample media and leave it running.
       - name: Simulator with sample media and photo access
         run: |
+          echo "::group::installed iOS runtimes and iPhone device types"
+          xcrun simctl list runtimes; xcrun simctl list devicetypes | grep -i iphone
+          echo "::endgroup::"
           read -r runtime device < <(xcrun simctl list -j runtimes devicetypes | python3 -c "
           import json, sys
           d = json.load(sys.stdin)
-          rt = [r for r in d['runtimes'] if r['isAvailable'] and r['platform'] == 'iOS']
-          rt = max(rt, key=lambda r: [int(x) for x in r['version'].split('.')])
-          names = {t['identifier'] for t in rt.get('supportedDeviceTypes', [])}
-          phones = [t for t in d['devicetypes'] if t.get('productFamily') == 'iPhone' and (not names or t['identifier'] in names)]
-          # A standard numbered iPhone (iPhone-17, iPhone-17-Pro...), not a new form factor such as iPhone-Duo.
           import re
-          plain = [t for t in phones if re.search(r'iPhone-[0-9]+(-Pro(-Max)?)?$', t['identifier'])]
-          print(rt['identifier'], (plain or phones)[-1]['identifier'])")
+          # A standard numbered iPhone (iPhone-17, iPhone-17-Pro...), not a new form factor such as iPhone-Duo.
+          plain = lambda t: t.get('productFamily') == 'iPhone' and re.search(r'iPhone-[0-9]+(-Pro(-Max)?)?$', t['identifier'])
+          # Newest iOS runtime that runs one: Xcode can also install device-specific runtimes with the same
+          # version (iOS-27-2-iPhone19-4 runs only the iPhone Duo).
+          for rt in sorted((r for r in d['runtimes'] if r['isAvailable'] and r['platform'] == 'iOS'),
+                           key=lambda r: [int(x) for x in r['version'].split('.')], reverse=True):
+              phones = [t for t in rt.get('supportedDeviceTypes', []) if plain(t)]
+              if phones:
+                  print(rt['identifier'], phones[-1]['identifier'])
+                  break")
           sim=$(xcrun simctl create "winnow-ci-$GITHUB_RUN_ID" "$device" "$runtime")
           echo "simulator $sim: $device, $runtime"
           xcrun simctl boot "$sim"
@@ -107,7 +113,7 @@ jobs:
           for i in $(seq 1 120); do
             grep -qE "All tests passed|Some tests failed|tests? failed" "$out" && break
             # The launch itself failed (the app never started): stop waiting.
-            kill -0 "$launcher" 2>/dev/null || { wait "$launcher" || { echo "::warning::the app didn't launch"; break; }; }
+            kill -0 "$launcher" 2>/dev/null || { wait "$launcher" || { echo "::warning::the app didn't launch"; r=$(ls -t ~/Library/Logs/DiagnosticReports/Runner*.ips 2>/dev/null | head -1); [ -n "$r" ] && { echo "::group::crash report $r"; head -c 6000 "$r"; echo; echo "::endgroup::"; }; break; }; }
             sleep 5
           done
           xcrun simctl terminate "$SIM" photos.winnow || true
