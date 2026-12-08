@@ -316,7 +316,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _p('Photos taken within this time of the previous one count as the same burst.'),
               Choices(options: [for (final g in gapChoices) (g, '${g}s')], value: s.groupGap, onPick: s.setGroupGap),
               _h3('Suggest the best photo'),
-              _p('Marks the sharpest, best-exposed photo of a burst (measured on this device) when one is clearly ahead; Best checks only that one. Nothing is deleted until you choose.'),
+              _p('Marks the sharpest, best-exposed photo of a burst (measured on this device) when one is clearly ahead; Best checks only that one; Duplicates keeps the sharpest of similar shots. Nothing is deleted until you choose.'),
               Choices(options: const [(true, 'On'), (false, 'Off')], value: s.bestShot, onPick: s.setBestShot),
               _h3('Check burst photos by default'),
               _p('On: every photo of a burst starts checked, uncheck the odd ones out. Off: start with none.'),

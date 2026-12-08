@@ -130,6 +130,9 @@ class _GridScreenState extends State<GridScreen> {
       case 'grid.filter':
         showFilter(context, s);
         return KeyEventResult.handled;
+      case 'grid.best' when s.culling == null:
+        askBest(context, s);
+        return KeyEventResult.handled;
       case 'grid.compare' when s.gridSel.length >= 2:
         desktopFeatures?.openCompare(context, s, s.gridChosen);
         return KeyEventResult.handled;
@@ -290,12 +293,18 @@ class _GridScreenState extends State<GridScreen> {
       SizedBox(
         height: 24,
         child: Row(children: [
-          Expanded(
-            child: Label(sel.isEmpty
-                ? (s.gridView == 'unreviewed' ? 'Pick an album, then select photos' : 'Select photos to move or delete them')
-                : 'Choose album for ${sel.length}${doomed.isNotEmpty ? ' · deletes ${doomed.length} in red' : ''}'),
-          ),
-          if (sel.isNotEmpty) _link(Icons.close, 'Clear', s.clearGrid),
+          if (s.culling case final c?) ...[
+            Expanded(child: Label('Measuring ${c.done} of ${c.total} photos for the best…')),
+            _link(Icons.close, 'Stop', s.stopCull),
+          ] else ...[
+            Expanded(
+              child: Label(sel.isEmpty
+                  ? (s.gridView == 'unreviewed' ? 'Pick an album, then select photos' : 'Select photos to move or delete them')
+                  : 'Choose album for ${sel.length}${doomed.isNotEmpty ? ' · deletes ${doomed.length} in red' : ''}'),
+            ),
+            if (sel.isNotEmpty) ...[_link(Icons.flip, 'Invert', s.invertGrid), const SizedBox(width: 12)],
+            if (sel.isNotEmpty) _link(Icons.close, 'Clear', s.clearGrid),
+          ],
         ]),
       ),
       const SizedBox(height: 4),
@@ -373,6 +382,12 @@ class _GridScreenState extends State<GridScreen> {
             Expanded(flex: 3, child: Btn('', icon: Icons.compare, tip: 'Compare side by side${keyHint('grid.compare')}', onTap: () => desktopFeatures?.openCompare(context, s, s.gridChosen))),
             const SizedBox(width: 6),
           ],
+          // Cull to N: select the best of what's shown (or of the selection).
+          Expanded(
+            flex: 3,
+            child: Btn('', icon: Icons.auto_awesome, tip: 'Select the best…${keyHint('grid.best')}', onTap: s.culling == null ? () => askBest(context, s) : null),
+          ),
+          const SizedBox(width: 6),
           if (sel.isNotEmpty && s.gapCount > 0) ...[
             Expanded(flex: 8, child: Btn('Fill ${s.gapCount}', icon: Icons.swap_horiz, color: C.accent, onTap: s.selectBetween)),
             const SizedBox(width: 6),
@@ -989,4 +1004,45 @@ class _RuleRow extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Asks how many to keep, then selects the best that many (AppState.selectBest).
+Future<void> askBest(BuildContext context, AppState s) async {
+  final pool = s.cullPool.length;
+  final from = s.gridSel.length >= 2 ? 'the ${s.gridSel.length} selected' : 'the $pool shown';
+  if (pool < 2) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nothing to pick from: show or select two or more photos.')));
+    return;
+  }
+  final c = TextEditingController(text: '${max(1, pool ~/ 5)}');
+  final n = await showDialog<int>(
+    context: context,
+    builder: (ctx) {
+      void done() => Navigator.pop(ctx, int.tryParse(c.text.trim()));
+      return AlertDialog(
+        title: const Text('Select the best'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('How many of $from photos to keep? Each moment\'s best comes first (a burst counts once), then the '
+              'sharpest, best exposed of the rest; blurred ones last. Measured on this ${media.device}; nothing is '
+              'deleted: file the selection, or Invert to select the rest.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onSubmitted: (_) => done(),
+            decoration: const InputDecoration(hintText: 'Photos to keep', border: OutlineInputBorder()),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: done, child: const Text('Select')),
+        ],
+      );
+    },
+  );
+  // c isn't disposed here: the dialog's closing animation still uses it.
+  if (n == null || n < 1) return;
+  await s.selectBest(n);
 }

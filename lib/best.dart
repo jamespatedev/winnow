@@ -107,3 +107,40 @@ ShotScore measureShot((Uint8List, int, int) a) {
       : 'Best exposed';
   return (index: best, reason: reason);
 }
+
+/// Cull to N: which [n] of [shots] to keep, as indexes in their order. [shots] are (when taken, in ms; its score, null
+/// for a video or one not measured, never picked), sorted by time. Photos within [gapMs] of the previous one are one
+/// scene: each scene's best comes first, then each scene's second best, and so on, so the pick covers the whole
+/// shoot before keeping a second of anything. Within a round, the sharper (against the set's median) and less
+/// clipped come first; clearly blurred ones (under a quarter of the median) go after every other photo.
+List<int> cullTo(List<(int, ShotScore?)> shots, int n, {int gapMs = 5000}) {
+  final measured = [for (final s in shots) if (s.$2 != null && s.$2!.sharp > 0) s.$2!.sharp]..sort();
+  final median = measured.isEmpty ? 1.0 : measured[measured.length ~/ 2];
+  double quality(ShotScore s) => (s.sharp / median).clamp(0, 2) - 2 * s.clip;
+  bool blurred(ShotScore s) => s.sharp < median / 4;
+  // (round within its scene, blurred, quality, index)
+  final keys = <(int, bool, double, int)>[];
+  var start = 0;
+  for (var i = 1; i <= shots.length; i++) {
+    if (i < shots.length && shots[i].$1 - shots[i - 1].$1 <= gapMs) continue;
+    final scene = [for (var j = start; j < i; j++) if (shots[j].$2 != null) j];
+    if (scene.isNotEmpty) {
+      final top = scene.map((j) => shots[j].$2!.sharp).reduce((a, b) => a > b ? a : b);
+      final least = scene.map((j) => shots[j].$2!.clip).reduce((a, b) => a < b ? a : b);
+      // The same order as a burst's best (bestOfScores).
+      double value(ShotScore s) => (top > 0 ? s.sharp / top : 0) - 2 * (s.clip - least);
+      scene.sort((a, b) => value(shots[b].$2!).compareTo(value(shots[a].$2!)));
+      for (final (round, j) in scene.indexed) {
+        final s = shots[j].$2!;
+        keys.add((round, blurred(s), quality(s), j));
+      }
+    }
+    start = i;
+  }
+  keys.sort((a, b) {
+    if (a.$2 != b.$2) return a.$2 ? 1 : -1;
+    if (a.$1 != b.$1) return a.$1.compareTo(b.$1);
+    return b.$3.compareTo(a.$3);
+  });
+  return [for (final k in keys.take(n)) k.$4]..sort();
+}

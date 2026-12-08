@@ -88,8 +88,9 @@ int _bits(int v) {
   return n;
 }
 
-/// A set of duplicates, best first (most pixels, then the biggest file, then the earliest).
-typedef DupGroup = ({List<Item> items, bool exact});
+/// A set of duplicates, best first (most pixels, then the biggest file, then the earliest; AppState then moves the
+/// sharpest of similar shots first, with [why]).
+typedef DupGroup = ({List<Item> items, bool exact, String? why});
 
 /// Groups photos that are exact copies, or similar shots taken within [window] of each other.
 List<DupGroup> groupDuplicates(Map<Item, Prints> prints, {Duration window = const Duration(minutes: 10), int maxBits = 5}) {
@@ -132,7 +133,7 @@ List<DupGroup> groupDuplicates(Map<Item, Prints> prints, {Duration window = cons
         if (bx != by) return by.compareTo(bx);
         return x.taken.compareTo(y.taken);
       });
-    out.add((items: list, exact: g.every(exactPair.contains) && {for (final i in g) prints[items[i]]!.exact}.length == 1));
+    out.add((items: list, why: null, exact: g.every(exactPair.contains) && {for (final i in g) prints[items[i]]!.exact}.length == 1));
   }
   out.sort((a, b) => a.items.first.taken.compareTo(b.items.first.taken));
   return out;

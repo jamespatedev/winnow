@@ -44,6 +44,7 @@ final keyActions = <KeyAction>[
   (id: 'grid.note', label: 'Description and keywords', screen: 'grid'),
   (id: 'grid.filter', label: 'Filter', screen: 'grid'),
   (id: 'grid.compare', label: 'Compare selected side by side', screen: 'grid'),
+  (id: 'grid.best', label: 'Select the best N', screen: 'grid'),
   (id: 'grid.rotateRight', label: 'Rotate clockwise', screen: 'grid'),
   (id: 'grid.rotateLeft', label: 'Rotate anticlockwise', screen: 'grid'),
   for (var n = 1; n <= 5; n++) (id: 'grid.rate$n', label: 'Rate ${'★' * n}', screen: 'grid'),
@@ -81,6 +82,7 @@ final _arrows = <String, List<LogicalKeyboardKey>>{
   'grid.note': [LogicalKeyboardKey.keyE],
   'grid.filter': [LogicalKeyboardKey.keyF],
   'grid.compare': [LogicalKeyboardKey.keyC],
+  'grid.best': [LogicalKeyboardKey.keyB],
   // ] and [ turn the photo, as ⌘] / ⌘[ do in Lightroom and Photos.
   for (final s in ['review', 'grid', 'full']) ...{
     '$s.rotateRight': [LogicalKeyboardKey.bracketRight],

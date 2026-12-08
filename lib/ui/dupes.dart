@@ -4,6 +4,7 @@ import '../dupes.dart';
 import '../models.dart';
 import '../state.dart';
 import 'common.dart';
+import 'cull.dart' show BestBadge;
 
 /// The gallery's Duplicates view: each group of exact copies or similar shots, the best one kept (blue) and the rest
 /// to delete (red). Tap a photo to keep or drop it; long-press to compare at full size. Deletes go to the trash.
@@ -34,7 +35,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         child: SizedBox(
           width: 320,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Checking ${s.dupDone} of ${s.dupTotal} photos…', style: const TextStyle(color: C.muted)),
+            Text(s.dupMeasuring ? 'Finding the sharpest of ${s.dupTotal} similar shots: ${s.dupDone}…' : 'Checking ${s.dupDone} of ${s.dupTotal} photos…',
+                style: const TextStyle(color: C.muted)),
             const SizedBox(height: 10),
             LinearProgressIndicator(value: s.dupTotal == 0 ? null : s.dupDone / s.dupTotal, color: C.accent, backgroundColor: C.line),
           ]),
@@ -51,7 +53,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             const SizedBox(height: 8),
             const Text(
               'Exact copies (the same file twice) and similar shots taken within a few minutes. Everything is checked '
-              'on this device; the best of each group is kept for you.',
+              'on this device; the best of each group is kept for you (of similar shots, the sharpest).',
               textAlign: TextAlign.center,
               style: TextStyle(color: C.muted),
             ),
@@ -124,7 +126,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                         ),
                       ),
                       if (keep.contains(i.id)) const Positioned(top: 5, left: 5, child: CheckBadge()),
-                      if (i == g.items.first)
+                      if (i == g.items.first && g.why != null)
+                        Positioned(right: 5, bottom: 5, child: BestBadge(reason: g.why!))
+                      else if (i == g.items.first)
                         Positioned(
                           right: 5,
                           bottom: 5,

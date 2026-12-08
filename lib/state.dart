@@ -780,6 +780,51 @@ class AppState extends ChangeNotifier {
     changed();
   }
 
+  /// Cull to N in the grid: measuring progress (null when not running); [_cullStop] ends it early.
+  ({int done, int total})? culling;
+  bool _cullStop = false;
+
+  /// The photos the last Best N picked from: Invert stays within them.
+  Set<String> _cullPool = {};
+
+  /// What "Best N" picks from: the selection when two or more are selected, else every photo the grid shows.
+  List<Item> get cullPool => [for (final i in gridSel.length >= 2 ? gridChosen : backlog) if (!i.isVideo) i];
+
+  /// Selects the best [n] of [cullPool] (best.dart's cullTo: each scene's best first; a scene is a burst, by the
+  /// burst gap), measuring what isn't yet; the rest can then be deleted with Invert. Nothing is filed or deleted here.
+  Future<void> selectBest(int n) async {
+    if (culling != null) return;
+    final pool = cullPool..sort((a, b) => a.taken.compareTo(b.taken));
+    final todo = pool.where((i) => !_scores.containsKey(i.id)).toList();
+    _cullStop = false;
+    culling = (done: 0, total: todo.length);
+    changed();
+    for (var k = 0; k < todo.length && !_cullStop; k += 10) {
+      await _measure(todo.sublist(k, min(k + 10, todo.length)));
+      culling = (done: min(k + 10, todo.length), total: todo.length);
+      changed();
+    }
+    final stopped = _cullStop;
+    culling = null;
+    if (stopped) {
+      changed();
+      return;
+    }
+    final pick = cullTo([for (final i in pool) (i.taken, _scores[i.id])], n, gapMs: max(1, groupGap) * 1000);
+    gridSel = {for (final k in pick) pool[k].id};
+    _cullPool = {for (final i in pool) i.id};
+    changed();
+  }
+
+  void stopCull() => _cullStop = true;
+
+  /// Selects the grid's other photos instead; right after Best N, the others it picked from (the ones to delete).
+  void invertGrid() {
+    final within = gridSel.isNotEmpty && _cullPool.containsAll(gridSel);
+    gridSel = {for (final i in backlog) if (!gridSel.contains(i.id) && (!within || _cullPool.contains(i.id))) i.id};
+    changed();
+  }
+
   Future<void> setBestShot(bool on) {
     bestShot = on;
     changed();
@@ -1142,6 +1187,9 @@ class AppState extends ChangeNotifier {
   /// The last scan's groups (null: not scanned yet), and progress while scanning.
   List<DupGroup>? dupGroups;
   bool dupScanning = false;
+
+  /// Scanning's second step: measuring similar shots for the sharpest.
+  bool dupMeasuring = false;
   int dupDone = 0, dupTotal = 0;
 
   /// Fingerprints every photo not deleted (cached, so a second scan is quick) and groups the duplicates.
@@ -1172,9 +1220,37 @@ class AppState extends ChangeNotifier {
       }
     }
     if (fresh.isNotEmpty) await db.putAll('prints', fresh);
-    dupGroups = groupDuplicates(prints);
+    var groups = groupDuplicates(prints);
+    if (bestShot) {
+      // Similar shots: measure them (best.dart), so the one kept is the sharpest, not just the biggest.
+      final todo = [for (final g in groups) if (!g.exact) ...g.items.where((i) => !i.isVideo && !_scores.containsKey(i.id))];
+      dupMeasuring = todo.isNotEmpty;
+      dupDone = 0;
+      dupTotal = todo.length;
+      for (var n = 0; n < todo.length; n += 10) {
+        await _measure(todo.sublist(n, min(n + 10, todo.length)));
+        dupDone = min(n + 10, todo.length);
+        changed();
+      }
+      dupMeasuring = false;
+      groups = [for (final g in groups) _sharpestFirst(g)];
+    }
+    dupGroups = groups;
     dupScanning = false;
     changed();
+  }
+
+  /// Similar shots [g] with the best of them (best.dart) first, among those of the most pixels (a smaller one is a
+  /// resized or cropped copy, which the bigger beats anyway); unchanged when none is clearly ahead.
+  DupGroup _sharpestFirst(DupGroup g) {
+    if (g.exact) return g;
+    final px = g.items.first.width * g.items.first.height;
+    final top = g.items.where((i) => i.width * i.height == px && !i.isVideo).toList();
+    if (top.length < 2) return g;
+    final p = bestOfScores([for (final i in top) _scores[i.id]]);
+    if (p == null) return g;
+    final best = top[p.index];
+    return (items: [best, ...g.items.where((i) => i != best)], exact: false, why: p.reason);
   }
 
   /// Deletes the duplicates not kept (to the trash, for review like any other delete; undoable).
@@ -1186,7 +1262,12 @@ class AppState extends ChangeNotifier {
     final gone = {for (final i in drop) i.id};
     dupGroups = [
       for (final g in dupGroups ?? const <DupGroup>[])
-        if (g.items.where((i) => !gone.contains(i.id)).length > 1) (items: g.items.where((i) => !gone.contains(i.id)).toList(), exact: g.exact),
+        if (g.items.where((i) => !gone.contains(i.id)).length > 1)
+          (
+            items: g.items.where((i) => !gone.contains(i.id)).toList(),
+            exact: g.exact,
+            why: gone.contains(g.items.first.id) ? null : g.why,
+          ),
     ];
     changed();
   }

@@ -50,4 +50,33 @@ void main() {
     expect(ShotScore.fromJson(j)!.sharp, 12.5);
     expect(ShotScore.fromJson({...j, 'v': 0}), isNull);
   });
+
+  group('cull to N', () {
+    const sec = 1000;
+    ShotScore sh(double sharp, [double clip = 0]) => ShotScore(sharp, clip);
+
+    test("each scene's best before any scene's second", () {
+      // Scene A: three shots a second apart; scene B: two, a minute later; C: one.
+      final shots = [
+        (0, sh(10)), (sec, sh(30)), (2 * sec, sh(20)),
+        (60 * sec, sh(25)), (61 * sec, sh(12)),
+        (120 * sec, sh(18)),
+      ];
+      expect(cullTo(shots, 3), [1, 3, 5]);
+      // A fourth: the sharpest second best (A's 20 beats B's 12).
+      expect(cullTo(shots, 4), [1, 2, 3, 5]);
+    });
+
+    test('blurred photos last, videos never', () {
+      final shots = [(0, sh(40)), (60 * sec, sh(2)), (120 * sec, null), (180 * sec, sh(30)), (181 * sec, sh(29))];
+      // The blurred single scene (2, under a quarter of the median) loses to scene D's second shot.
+      expect(cullTo(shots, 3), [0, 3, 4]);
+      expect(cullTo(shots, 10), [0, 1, 3, 4]);
+    });
+
+    test('clipping counts within a scene', () {
+      final shots = [(0, sh(30, 0.3)), (sec, sh(28))];
+      expect(cullTo(shots, 1), [1]);
+    });
+  });
 }
