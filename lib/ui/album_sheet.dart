@@ -268,7 +268,12 @@ class AlbumBar extends StatefulWidget {
     this.chipKey,
     this.hover,
     this.more = const [],
+    this.onFind,
   });
+
+  /// Find photos by the typed text (the grid: keywords, descriptions, names, tags and what they show); offered first
+  /// in the search's list when set.
+  final void Function(String text)? onFind;
 
   /// Every album in bar order; the month album goes on the top row.
   final List<Album> albums;
@@ -295,6 +300,12 @@ class AlbumBar extends StatefulWidget {
   State<AlbumBar> createState() => _AlbumBarState();
 }
 
+/// The search's "Photos with …" option.
+class _Find {
+  const _Find(this.text);
+  final String text;
+}
+
 class _AlbumBarState extends State<AlbumBar> {
   final query = TextEditingController();
 
@@ -313,13 +324,20 @@ class _AlbumBarState extends State<AlbumBar> {
         if (words.every(widget.label(a).toLowerCase().contains)) a,
     ];
     final exact = found.any((a) => a.name.toLowerCase() == typed.toLowerCase() || widget.label(a).toLowerCase() == typed.toLowerCase());
-    return [...found, if (!exact && widget.onNew != null) typed];
+    return [if (widget.onFind != null) _Find(typed), ...found, if (!exact && widget.onNew != null) typed];
   }
 
   void picked(Object o) {
     query.clear();
     widget.focus.unfocus();
-    o is Album ? widget.onPick(o) : widget.onNew?.call(o as String);
+    switch (o) {
+      case Album():
+        widget.onPick(o);
+      case _Find(:final text):
+        widget.onFind?.call(text);
+      default:
+        widget.onNew?.call(o as String);
+    }
   }
 
   Widget chip(Album a) => AlbumChip(
@@ -377,7 +395,7 @@ class _AlbumBarState extends State<AlbumBar> {
           textInputAction: TextInputAction.search,
           style: const TextStyle(fontSize: 14),
           decoration: InputDecoration(
-            hintText: 'Search albums',
+            hintText: widget.onFind == null ? 'Search albums' : 'Search albums and photos',
             prefixIcon: const Icon(Icons.search, size: 20),
             prefixIconConstraints: const BoxConstraints(minWidth: 36),
             suffixIcon: controller.text.isEmpty
@@ -415,6 +433,16 @@ class _AlbumBarState extends State<AlbumBar> {
                   itemBuilder: (_, i) {
                     final o = list[i];
                     final a = o is Album ? o : null;
+                    if (o is _Find) {
+                      return ListTile(
+                        dense: true,
+                        selected: i == hi,
+                        selectedTileColor: C.line,
+                        leading: const Icon(Icons.image_search, color: C.accent),
+                        title: Text('Photos with “${o.text}”', style: const TextStyle(color: C.accent)),
+                        onTap: () => onSelected(o),
+                      );
+                    }
                     return ListTile(
                       dense: true,
                       selected: i == hi,

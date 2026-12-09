@@ -59,6 +59,9 @@ class SyncStatus {
 const monthAlbumId = 'month';
 const gapChoices = [2, 5, 10, 30, 60];
 const groupMax = 40;
+
+/// A photo's labels within its burst: why it's the best, what it does best otherwise, what's wrong with it.
+typedef ShotLabels = ({String? best, List<String>? strong, List<String>? bad});
 const thumbMin = 72.0;
 const thumbMax = 360.0;
 const near = 5 * day;
@@ -349,7 +352,13 @@ class AppState extends ChangeNotifier {
   Future<void> requestAccess() async {
     askedAccess = true;
     access = await media.requestAccess();
-    if (access == Access.granted) return init();
+    if (access == Access.granted) {
+      // Reading the library can take a while on a big phone: show the loading screen (with its progress) meanwhile.
+      screen = Screen.loading;
+      loadDone = false;
+      changed();
+      return init();
+    }
     changed();
   }
 
@@ -787,6 +796,81 @@ class AppState extends ChangeNotifier {
   Map<String, List<String>> flawsOf(List<Item> g) {
     if (!bestShot || g.length < 2 || g.any((i) => !i.isVideo && !_scores.containsKey(i.id))) return const {};
     return {for (final MapEntry(:key, :value) in flaws([for (final i in g) _scores[i.id]]).entries) g[key].id: value};
+  }
+
+  /// The grid's bursts by photo id: photos next to each other within the burst gap (up to [groupMax]), as review
+  /// groups them; only bursts of two or more, and none when best shot or bursts are off.
+  Map<String, List<Item>> get _gridBursts => _cached('gridBursts', () {
+        final out = <String, List<Item>>{};
+        if (!bestShot || !bursts) return out;
+        var g = <Item>[];
+        void close() {
+          if (g.length >= 2) {
+            for (final i in g) {
+              out[i.id] = g;
+            }
+          }
+        }
+
+        for (final i in backlog) {
+          final last = g.lastOrNull;
+          if (last != null && ((i.taken - last.taken).abs() > groupGap * 1000 || g.length >= groupMax)) {
+            close();
+            g = [];
+          }
+          g.add(i);
+        }
+        close();
+        return out;
+      });
+
+  /// Burst labels of grid photos, worked out once per change.
+  final _gridLabels = <String, ShotLabels>{};
+  int _gridLabelsRev = -1;
+
+  /// The grid (or its full-screen view) photo's labels within its burst, as review shows them; null outside a burst,
+  /// with best shot off, or until its burst is measured (which this starts, in the background).
+  ShotLabels? gridLabels(Item item) {
+    final g = _gridBursts[item.id];
+    if (g == null) return null;
+    if (_gridLabelsRev != _rev) {
+      _gridLabels.clear();
+      _gridLabelsRev = _rev;
+    }
+    final hit = _gridLabels[item.id];
+    if (hit != null) return hit;
+    if (g.any((i) => !i.isVideo && !_scores.containsKey(i.id))) {
+      _wantMeasured(g);
+      return null;
+    }
+    final best = bestOf(g), strong = standoutsOf(g), bad = flawsOf(g);
+    for (final i in g) {
+      _gridLabels[i.id] = (best: best?.id == i.id ? best!.reason : null, strong: strong[i.id], bad: bad[i.id]);
+    }
+    return _gridLabels[item.id];
+  }
+
+  /// Grid bursts waiting to be measured, the latest asked for last (measured first: it's the one on screen).
+  final _wanted = <List<Item>>[];
+  bool _measuringWanted = false;
+
+  void _wantMeasured(List<Item> g) {
+    if (_wanted.contains(g)) return;
+    _wanted.add(g);
+    // Long scrolled past: dropped (they're asked for again if they come back on screen).
+    if (_wanted.length > 30) _wanted.removeAt(0);
+    if (!_measuringWanted) _measureWanted();
+  }
+
+  Future<void> _measureWanted() async {
+    _measuringWanted = true;
+    try {
+      while (_wanted.isNotEmpty) {
+        await _measure([for (final i in _wanted.removeLast()) if (!i.isVideo && !_scores.containsKey(i.id)) i]);
+      }
+    } finally {
+      _measuringWanted = false;
+    }
   }
 
   Future<void> _measure(List<Item> items) async {

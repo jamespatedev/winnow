@@ -13,6 +13,7 @@ import '../remote.dart';
 import '../state.dart';
 import 'album_sheet.dart';
 import 'common.dart';
+import 'cull.dart' show BestBadge, FlawBadge, StrongBadge;
 import '../desktop.dart';
 import 'dupes.dart';
 import 'remote.dart';
@@ -319,6 +320,11 @@ class _GridScreenState extends State<GridScreen> {
         // Dated from the selected photos (oldest); with none selected yet, from the first photo filed into it.
         onNew: (name) => newAlbum(context, s, s.gridOldest, grid: true, name: name),
         focus: searching,
+        // "Photos with …": text (keywords, descriptions, names, tags) or, with content search on, what they show.
+        onFind: (t) => s.setFilter(PhotoFilter(any: true, rules: [
+          FilterRule('text', 'contains', t),
+          if (contentOn) FilterRule('shows', 'has', t),
+        ])),
       ),
       const SizedBox(height: 4),
       Expanded(
@@ -382,12 +388,15 @@ class _GridScreenState extends State<GridScreen> {
             Expanded(flex: 3, child: Btn('', icon: Icons.compare, tip: 'Compare side by side${keyHint('grid.compare')}', onTap: () => desktopFeatures?.openCompare(context, s, s.gridChosen))),
             const SizedBox(width: 6),
           ],
-          // Cull to N: select the best of what's shown (or of the selection).
-          Expanded(
-            flex: 3,
-            child: Btn('', icon: Icons.auto_awesome, tip: 'Select the best…${keyHint('grid.best')}', onTap: s.culling == null ? () => askBest(context, s) : null),
-          ),
-          const SizedBox(width: 6),
+          // Cull to N (desktop): select the best of what's shown (or of the selection). On a phone the review
+          // screen's Best button does this burst by burst.
+          if (media.desktop) ...[
+            Expanded(
+              flex: 3,
+              child: Btn('', icon: Icons.auto_awesome, tip: 'Select the best…${keyHint('grid.best')}', onTap: s.culling == null ? () => askBest(context, s) : null),
+            ),
+            const SizedBox(width: 6),
+          ],
           if (sel.isNotEmpty && s.gapCount > 0) ...[
             Expanded(flex: 8, child: Btn('Fill ${s.gapCount}', icon: Icons.swap_horiz, color: C.accent, onTap: s.selectBetween)),
             const SizedBox(width: 6),
@@ -595,6 +604,9 @@ class _GridScreenState extends State<GridScreen> {
 
   Widget _cell(Item item, double h, bool doomed) {
     final checked = s.gridSel.contains(item.id);
+    // Burst labels, as in review; left out on small tiles, where they'd cover the photo.
+    final shot = h >= 90 ? s.gridLabels(item) : null;
+    final rated = ratingsOn && (photoRatings[item.id] ?? 0) > 0;
     return QuickHold(
       onTap: () => s.toggleGrid(item.id),
       onHold: () => Navigator.of(context).push(quickRoute(
@@ -607,6 +619,16 @@ class _GridScreenState extends State<GridScreen> {
           Opacity(opacity: doomed ? 0.55 : 1, child: PhotoThumb(item, height: h)),
           if (item.isVideo) const Positioned(bottom: 6, right: 6, child: VideoBadge()),
           if (checked) const Positioned(top: 5, left: 5, child: CheckBadge()),
+          if (shot?.best != null) Positioned(top: checked ? 34 : 5, left: 5, child: BestBadge(reason: shot!.best!)),
+          if (shot != null && shot.best == null && shot.strong != null)
+            Positioned(top: checked ? 34 : 5, left: 5, right: 20, child: Align(alignment: Alignment.topLeft, child: StrongBadge(shot.strong!))),
+          if (shot?.bad != null)
+            Positioned(
+              bottom: rated ? 26 : 5,
+              left: 5,
+              right: item.isVideo ? 40 : 5,
+              child: Align(alignment: Alignment.bottomLeft, child: FlawBadge(shot!.bad!)),
+            ),
           if (labelsOn && labelColor(photoLabels[item.id] ?? '') != null)
             Positioned(
               top: 6,
@@ -618,7 +640,7 @@ class _GridScreenState extends State<GridScreen> {
                     color: Color(labelColor(photoLabels[item.id]!)!), shape: BoxShape.circle, border: Border.all(color: Colors.black54)),
               ),
             ),
-          if (ratingsOn && (photoRatings[item.id] ?? 0) > 0)
+          if (rated)
             Positioned(
               bottom: 5,
               left: 5,
@@ -765,6 +787,15 @@ class _ViewerState extends State<Viewer> {
                           ),
                           if (list[i].isVideo && playing != list[i].id)
                             PlayButton(seconds: list[i].duration, onTap: () => setState(() => playing = list[i].id)),
+                          // Burst labels as in review: the good at the top, the flaws at the bottom (clear of the caption).
+                          if (!zoomed)
+                            if (s.gridLabels(list[i]) case final shot?) ...[
+                              if (shot.best != null)
+                                Positioned(top: 8, child: BestBadge(reason: shot.best!))
+                              else if (shot.strong != null)
+                                Positioned(top: 8, child: StrongBadge(shot.strong!)),
+                              if (shot.bad != null) Positioned(left: 8, bottom: 40, child: FlawBadge(shot.bad!)),
+                            ],
                         ]),
                       ),
                     );
