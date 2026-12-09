@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:path/path.dart' as p;
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -25,6 +26,9 @@ import 'info.dart';
 import 'desktop.dart';
 import 'dupes.dart';
 import 'best.dart';
+import 'faces.dart';
+import 'clip.dart';
+import 'cardimport.dart';
 import 'filter.dart';
 
 enum Screen { loading, access, start, cull, grid, explore, trash, settings, immich, store, google, error }
@@ -88,6 +92,12 @@ class AppState extends ChangeNotifier {
 
   /// Suggest the best photo of each burst (best.dart).
   bool bestShot = true;
+
+  /// Content search: read what each photo shows on this device, to search and tag by it (clip.dart).
+  bool contentSearch = true;
+
+  /// Close-ups of the faces in a burst's photo (F).
+  bool faceCloseUps = true;
   bool checkDefault = true;
   bool autoTrash = true;
   bool gridAutoTrash = false;
@@ -239,6 +249,8 @@ class AppState extends ChangeNotifier {
     if (groupGap == 0) groupGap = 5;
     checkDefault = (m['burstChecked'] as bool?) ?? true;
     bestShot = (m['bestShot'] as bool?) ?? true;
+    faceCloseUps = (m['faceCloseUps'] as bool?) ?? true;
+    contentSearch = contentOn = (m['contentSearch'] as bool?) ?? true;
     autoTrash = (m['autoTrash'] as bool?) ?? true;
     gridAutoTrash = (m['gridAutoTrash'] as bool?) ?? false;
     newestFirst = (m['newestFirst'] as bool?) ?? false;
@@ -249,6 +261,11 @@ class AppState extends ChangeNotifier {
     };
     importDir = (m['importDir'] as String?) ?? '';
     imported = ((m['imported'] as List?) ?? []).cast<String>().toSet();
+    backedUp = ((m['backedUp'] as List?) ?? []).cast<String>().toSet();
+    importedAs = ((m['importedAs'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', '$v'));
+    importRename = (m['importRename'] as bool?) ?? false;
+    importPattern = (m['importPattern'] as String?) ?? defaultImportPattern;
+    importBackup = (m['importBackup'] as String?) ?? '';
     infoFields = ((m['photoInfo'] as List?)?.cast<String>() ?? ['date', 'time']).toSet();
     saveNote = setNote;
     knownShotValues = (field) {
@@ -379,6 +396,7 @@ class AppState extends ChangeNotifier {
     queue = newestFirst && kept.isNotEmpty ? [...fresh, ...kept] : [...kept, ...fresh];
     await _importSidecars();
     changed();
+    _readContent();
   }
 
   Future<void> chooseStart(int from) async {
@@ -754,6 +772,23 @@ class AppState extends ChangeNotifier {
     return p == null ? null : (id: g[p.index].id, reason: p.reason);
   }
 
+  /// What each photo of burst [g] does best, by id ([standouts]), leaving out the overall best (its badge says why);
+  /// empty until measured or when best shot is off.
+  Map<String, List<String>> standoutsOf(List<Item> g) {
+    if (!bestShot || g.length < 2 || g.any((i) => !i.isVideo && !_scores.containsKey(i.id))) return const {};
+    final best = bestOf(g)?.id;
+    return {
+      for (final MapEntry(:key, :value) in standouts([for (final i in g) _scores[i.id]]).entries)
+        if (g[key].id != best) g[key].id: value,
+    };
+  }
+
+  /// What's wrong with each photo of burst [g], by id ([flaws]); empty until measured or when best shot is off.
+  Map<String, List<String>> flawsOf(List<Item> g) {
+    if (!bestShot || g.length < 2 || g.any((i) => !i.isVideo && !_scores.containsKey(i.id))) return const {};
+    return {for (final MapEntry(:key, :value) in flaws([for (final i in g) _scores[i.id]]).entries) g[key].id: value};
+  }
+
   Future<void> _measure(List<Item> items) async {
     final todo = items.where((i) => _scoring.add(i.id)).toList();
     if (todo.isEmpty) return;
@@ -767,6 +802,30 @@ class AppState extends ChangeNotifier {
     _scoring.removeAll(todo);
     if (rows.isNotEmpty && _db != null) await db.putAll('bestshot', rows);
     changed();
+  }
+
+  /// The queue position up to which [measureAhead] has looked, so it only works when the queue moves on.
+  String? _aheadFrom;
+
+  /// Measures the next bursts in the queue in the background (up to about a dozen photos past the one on screen),
+  /// so their Best badge is there when they come up. Called by the review screen as it draws.
+  void measureAhead() {
+    if (!bestShot || !bursts || queue.isEmpty) return;
+    final g = group;
+    if (g.isEmpty || g.last.id == _aheadFrom) return;
+    _aheadFrom = g.last.id;
+    final at = queue.indexOf(g.last);
+    if (at < 0) return;
+    final gap = groupGap * 1000;
+    final todo = <Item>[];
+    for (var k = at + 1; k < queue.length && k <= at + 40 && todo.length < 12; k++) {
+      final i = queue[k];
+      // In a burst: within the gap of the photo before or after it (not counting the one on screen).
+      final near = (k - 1 > at && (i.taken - queue[k - 1].taken).abs() <= gap) ||
+          (k + 1 < queue.length && (queue[k + 1].taken - i.taken).abs() <= gap);
+      if (near && !i.isVideo && !_scores.containsKey(i.id)) todo.add(i);
+    }
+    if (todo.isNotEmpty) _measure(todo);
   }
 
   /// Checks only the burst's best photo (and shows it), so Keep keeps it and, with "unchecked get the opposite",
@@ -823,6 +882,143 @@ class AppState extends ChangeNotifier {
     final within = gridSel.isNotEmpty && _cullPool.containsAll(gridSel);
     gridSel = {for (final i in backlog) if (!gridSel.contains(i.id) && (!within || _cullPool.contains(i.id))) i.id};
     changed();
+  }
+
+  // ---------------------------------------------------------------- content search
+
+  /// What each photo shows (clip.dart), by id; kept in the `content` table. Read in the background, newest first.
+  final _content = <String, Content>{};
+  bool _contentLoaded = false, _contentRunning = false;
+
+  /// Photos that couldn't be read this run (not tried again until the next).
+  final _contentFailed = <String>{};
+
+  /// Reading progress (null when not reading).
+  ({int done, int total})? contentIndexing;
+
+  /// Search vectors, and which photos match each, by search.
+  final _queryVecs = <String, Float32List?>{};
+  final _matches = <String, Map<String, bool>>{};
+
+  bool? _shows(String id, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return null;
+    if (!_queryVecs.containsKey(q)) {
+      _queryVecs[q] = null;
+      queryVector(q).then((v) {
+        if (v == null) return;
+        _queryVecs[q] = v;
+        changed();
+      });
+      return null;
+    }
+    final v = _queryVecs[q];
+    final c = _content[id];
+    if (v == null || c == null) return null;
+    return (_matches[q] ??= {})[id] ??= c.matches(v);
+  }
+
+  /// The automatic tags of [item] (empty when off or not read yet).
+  List<String> tagsOf(Item item) => contentSearch ? _content[item.id]?.tags ?? const [] : const [];
+
+  Future<void> setContentSearch(bool on) async {
+    contentSearch = contentOn = on;
+    changed();
+    await _set('contentSearch', on);
+    if (on) _readContent();
+  }
+
+  /// Reads what the photos show, a few at a time in the background, until all are read or it's turned off.
+  Future<void> _readContent() async {
+    showsMatch = _shows;
+    if (!contentSearch || _contentRunning || _db == null) return;
+    _contentRunning = true;
+    try {
+      if (!_contentLoaded) {
+        for (final j in await db.all('content')) {
+          final c = Content.fromJson(j);
+          if (c != null) _content['${j['id']}'] = c;
+        }
+        _contentLoaded = true;
+        _syncTags();
+        changed();
+      }
+      var left = [
+        for (final i in items)
+          if (!i.isVideo && !_content.containsKey(i.id) && !_contentFailed.contains(i.id)) i,
+      ]..sort((a, b) => b.taken.compareTo(a.taken));
+      if (left.isEmpty || await clipNets() == null) return;
+      final total = left.length;
+      var done = 0, shown = DateTime.now();
+      contentIndexing = (done: 0, total: total);
+      changed();
+      while (contentSearch && left.isNotEmpty) {
+        final batch = left.take(8).toList();
+        left = left.sublist(batch.length);
+        final px = [for (final i in batch) await _contentPixels(i)];
+        final got = await contentOf(px);
+        final rows = <String, Object?>{};
+        for (final (k, i) in batch.indexed) {
+          final c = got[k];
+          if (c == null) {
+            _contentFailed.add(i.id);
+            continue;
+          }
+          _content[i.id] = c;
+          rows[i.id] = c.toJson(i.id);
+        }
+        if (rows.isNotEmpty) await db.putAll('content', rows);
+        done += batch.length;
+        contentIndexing = (done: done, total: total);
+        // Redraw now and then, not on every batch (each redraw re-runs the filter).
+        if (DateTime.now().difference(shown).inSeconds >= 2 || left.isEmpty) {
+          shown = DateTime.now();
+          _syncTags();
+          changed();
+        }
+      }
+    } catch (_) {
+      // Leave what's read; the next load carries on.
+    } finally {
+      _contentRunning = false;
+      contentIndexing = null;
+      _syncTags();
+      changed();
+    }
+  }
+
+  void _syncTags() => photoTags = {for (final MapEntry(:key, :value) in _content.entries) if (value.tags.isNotEmpty) key: value.tags};
+
+  /// RGBA of [item]'s thumbnail with its short side about 224 px (null when it can't be read).
+  Future<(Uint8List, int, int)?> _contentPixels(Item item) async {
+    try {
+      final bytes = await media.thumbBytes(item, 448, 448);
+      if (bytes == null) return null;
+      final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final desc = await ui.ImageDescriptor.encoded(buf);
+      final short = min(desc.width, desc.height);
+      final s = short > 224 ? 224 / short : 1.0;
+      final codec = await desc.instantiateCodec(targetWidth: (desc.width * s).round(), targetHeight: (desc.height * s).round());
+      final img = (await codec.getNextFrame()).image;
+      final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final out = data == null ? null : (data.buffer.asUint8List(), img.width, img.height);
+      img.dispose();
+      codec.dispose();
+      desc.dispose();
+      buf.dispose();
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The faces found in [item] (best.dart, faces.dart), once it's measured; empty when none or not yet.
+  List<Face> facesOf(Item item) => _scores[item.id]?.faces ?? const [];
+
+  Future<void> toggleFaceCloseUps() {
+    faceCloseUps = !faceCloseUps;
+    changed();
+    return _set('faceCloseUps', faceCloseUps);
   }
 
   Future<void> setBestShot(bool on) {
@@ -1339,66 +1535,121 @@ class AppState extends ChangeNotifier {
     await _set('importDir', path);
   }
 
+  /// Rename on import (off to start): each shot's files get a name from [importPattern] (see `lib/cardimport.dart`).
+  bool importRename = false;
+  String importPattern = defaultImportPattern;
+
+  /// A second folder each import is also copied to, same layout and names ('': none).
+  String importBackup = '';
+
+  Future<void> setImportRename(bool on) {
+    importRename = on;
+    return _set('importRename', on);
+  }
+
+  Future<void> setImportPattern(String pattern) {
+    importPattern = pattern;
+    return _set('importPattern', pattern);
+  }
+
+  /// A new second folder starts empty: every keeper is copied to it again before the card is safe to format.
+  Future<void> setImportBackup(String path) async {
+    if (path == importBackup) return;
+    importBackup = path;
+    backedUp = {};
+    await db.setMeta('backedUp', <String>[]);
+    await _set('importBackup', path);
+  }
+
   /// The card's keepers (kept, with an album).
   List<Item> get cardKeepers => card == null
       ? const []
       : [for (final i in items) if (decided[i.id]?.decision == Decision.keep && decided[i.id]?.albumId != null) i];
 
-  /// Card photos already copied to the import folder (by their path on the card).
+  /// Card photos already copied to the import folder (by their path on the card), and to the second folder.
   Set<String> imported = {};
+  Set<String> backedUp = {};
+
+  /// Where each renamed one went (card path -> its path in the import folder), for its copy in the second folder.
+  Map<String, String> importedAs = {};
   bool importing = false;
   int importDone = 0;
 
-  int get cardToImport => cardKeepers.where((i) => !imported.contains(i.id)).length;
+  /// What went wrong in the last import, one line per photo.
+  List<String> importErrors = [];
 
-  /// Every keeper copied and nothing left to delete: the card can be wiped.
+  bool _importedAll(Item i) => imported.contains(i.id) && (importBackup.isEmpty || backedUp.contains(i.id));
+
+  int get cardToImport => cardKeepers.where((i) => !_importedAll(i)).length;
+
+  /// Every keeper copied (to both folders, with a second one) and nothing left to delete: the card can be wiped.
   bool get cardDone => card != null && cardKeepers.isNotEmpty && cardToImport == 0 && pendingTrash.isEmpty;
 
   /// Copies the card's keepers into the import folder, in the usual layout (2026/2026-07 Hawaii/IMG_1234.jpg), checks
   /// each copy's size, and files each copy in the same album (so it isn't reviewed again). The import folder then
-  /// joins the folders Winnow reviews and syncs. Returns how many were copied and how many failed.
+  /// joins the folders Winnow reviews and syncs. Renamed ([importRename]): every file of a shot gets the pattern's
+  /// name (-2, -3 when another photo has it). With a second folder ([importBackup]) each is copied there too, same
+  /// path and name, and a photo only counts once both copies are in. Renaming or a second folder: copies are checked
+  /// by MD5 too. Returns how many were copied and how many failed (why: [importErrors]).
   Future<({int copied, int failed})> importCard() async {
     if (_blocked()) return (copied: 0, failed: 0);
     if (card == null || importing) return (copied: 0, failed: 0);
     importing = true;
     importDone = 0;
+    importErrors = [];
     changed();
     var copied = 0, failed = 0;
     final now = DateTime.now().millisecondsSinceEpoch;
     final records = <String, Object?>{};
+    final backup = importBackup;
+    final verify = importRename || backup.isNotEmpty;
+    // The running number goes by time taken.
+    final todo = cardKeepers.where((i) => !_importedAll(i)).toList()..sort((a, b) => a.taken.compareTo(b.taken));
+    var seq = 0;
     try {
-      for (final i in cardKeepers.where((i) => !imported.contains(i.id))) {
+      for (final i in todo) {
         final albumId = decided[i.id]!.albumId!;
         final album = albums.where((a) => a.id == albumId).firstOrNull;
         if (album == null) continue;
+        // The photo's RAW and sidecar come along, beside it.
+        final shot = ShotCopy(i.path!, i.extras);
+        var dest = importedAs[i.id] ?? storePath(_importDir, album, p.basename(i.path!));
+        var step = 'import folder';
         try {
-          final dest = storePath(_importDir, album, p.basename(i.path!));
-          // The photo's RAW and sidecar come along, beside it.
-          for (final f in [i.path!, ...i.extras]) {
-            final from = File(f);
-            final to = File(p.join(p.dirname(dest), p.basename(f)));
-            final size = await from.length();
-            if (await to.exists() && await to.length() == size) continue;
-            await to.parent.create(recursive: true);
-            final part = File('${to.path}.part');
-            await from.copy(part.path);
-            if (await part.length() != size) throw Exception('copy incomplete');
-            // Keep the original's time: files without a date inside are dated by it.
-            await part.setLastModified(await from.lastModified());
-            await part.rename(to.path);
+          if (!imported.contains(i.id)) {
+            final dir = p.dirname(storePath(_importDir, album, 'x'));
+            String? base;
+            if (importRename) {
+              seq++;
+              final name = expandName(importPattern,
+                  taken: DateTime.fromMillisecondsSinceEpoch(i.taken), name: shot.stem, album: albumTitle(album), camera: i.shot?.camera, seq: seq);
+              base = await shot.freeBase(dir, name);
+            }
+            dest = await shot.copyTo(dir, base, verify: verify);
+            records[dest] = DecisionRecord(id: dest, decision: Decision.keep, decidedAt: now, albumId: albumId).toJson();
+            imported = {...imported, i.id};
+            if (base != null) importedAs = {...importedAs, i.id: dest};
           }
-          records[dest] = DecisionRecord(id: dest, decision: Decision.keep, decidedAt: now, albumId: albumId).toJson();
-          imported = {...imported, i.id};
+          if (backup.isNotEmpty && !backedUp.contains(i.id)) {
+            step = 'second folder';
+            // Same path and names as in the import folder; a different file already there is left alone.
+            final base = p.basenameWithoutExtension(dest);
+            await shot.copyTo(p.dirname(storePath(backup, album, 'x')), base == shot.stem ? null : base, verify: true, overwrite: false);
+            backedUp = {...backedUp, i.id};
+          }
           copied++;
-        } catch (_) {
+        } catch (e) {
           failed++;
+          importErrors = [...importErrors, '${i.name} ($step): ${importError(e)}'];
         }
         importDone++;
         if (importDone % 10 == 0) changed();
       }
       await db.putAll('decisions', records);
       await db.setMeta('imported', imported.toList());
-      if (!folders.contains(_importDir) && copied > 0) {
+      if (importedAs.isNotEmpty) await db.setMeta('importedAs', importedAs);
+      if (backup.isNotEmpty) await db.setMeta('backedUp', backedUp.toList());
+      if (!folders.contains(_importDir) && records.isNotEmpty) {
         folders = [...folders, _importDir];
         await db.setMeta('folders', folders);
       }

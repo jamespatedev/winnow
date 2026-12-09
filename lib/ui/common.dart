@@ -917,7 +917,25 @@ class _DetailsDialogState extends State<_DetailsDialog> {
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(hintText: 'First walk, Prospect Park'),
             ),
-            if (keywordsOn) KeywordField(_keywords, onChanged: (k) => _keywords = k),
+            if (keywordsOn) KeywordField(_keywords, key: ValueKey(_keywords.length), onChanged: (k) => _keywords = k),
+            // What it shows (content search's tags): with keywords on, a tap makes one a keyword.
+            if (contentOn && (photoTags[widget.item.id] ?? const []).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  const Text('Shows', style: TextStyle(color: C.muted, fontSize: 13)),
+                  for (final t in photoTags[widget.item.id]!)
+                    keywordsOn && !_keywords.contains(t)
+                        ? ActionChip(
+                            avatar: const Icon(Icons.add, size: 16),
+                            label: Text(t),
+                            tooltip: 'Add as a keyword',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => setState(() => _keywords = [..._keywords, t]),
+                          )
+                        : Chip(label: Text(t), visualDensity: VisualDensity.compact),
+                ]),
+              ),
           ]),
         ),
         actions: [
@@ -1485,9 +1503,28 @@ class SourceBar extends StatelessWidget {
       if (left > 0)
         Btn('Import $left kept', icon: Icons.download, bold: true, color: C.bg, bg: C.keep, onTap: () async {
           final r = await s.importCard();
-          if (context.mounted) {
-            toast(context, r.failed == 0 ? 'Imported ${r.copied} to ${s.importTo}' : 'Imported ${r.copied}; ${r.failed} couldn\'t be copied');
+          if (!context.mounted) return;
+          if (r.failed == 0) {
+            toast(context, 'Imported ${r.copied} to ${s.importTo}${s.importBackup.isEmpty ? '' : ' and ${s.importBackup}'}');
+            return;
           }
+          await showDialog<void>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text('${r.failed} couldn\'t be copied'),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text('Imported ${r.copied}. The card isn\'t safe to format yet: import again to retry.', style: const TextStyle(color: C.muted)),
+                    const SizedBox(height: 10),
+                    for (final e in s.importErrors) Padding(padding: const EdgeInsets.only(bottom: 4), child: SelectableText(e, style: const TextStyle(fontSize: 13))),
+                  ]),
+                ),
+              ),
+              actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            ),
+          );
         }),
     ];
   }

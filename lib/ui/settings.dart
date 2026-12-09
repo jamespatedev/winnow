@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import 'package:material_ui/material_ui.dart';
 import 'package:winnow_native/winnow_native.dart';
 
@@ -13,6 +14,7 @@ import '../stores.dart';
 import '../support.dart';
 import '../desktop.dart';
 import '../info.dart';
+import '../cardimport.dart';
 import 'common.dart';
 import 'key_settings.dart';
 import 'stores.dart' show existingAlbumsHelp, rawHelp;
@@ -43,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _backupMsg = '';
   bool _showKeys = false;
   bool _showFolders = false;
+  late final _pattern = TextEditingController(text: s.importPattern);
 
   AppState get s => widget.s;
 
@@ -62,6 +65,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _pattern.dispose();
     super.dispose();
   }
 
@@ -97,6 +101,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Text(text.toUpperCase(), style: const TextStyle(color: C.accent, fontSize: 12.5, letterSpacing: 1, fontWeight: FontWeight.w600)),
         ),
       );
+
+  /// The rename pattern applied to a sample shot (a JPEG with its RAW and sidecar).
+  String _patternExample() {
+    final base = expandName(_pattern.text,
+        taken: DateTime(2026, 7, 14, 9, 30, 5), name: 'IMG_1234', album: '2026-07 Hawaii', camera: 'Canon EOS R5', seq: 1);
+    return '$base.JPG, $base.CR2, $base.CR2.xmp';
+  }
 
   Widget _h3(String text) =>
       Padding(padding: const EdgeInsets.only(top: 14, bottom: 4), child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)));
@@ -283,6 +294,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 final dir = await FilePicker.pickDirectory(dialogTitle: 'Import memory card keepers to');
                 if (dir != null) await s.setImportDir(dir.isScheme('file') ? dir.toFilePath() : dir.path);
               }),
+              _h3('Rename on import'),
+              _p('Each photo gets a name from a pattern; its RAW and sidecar get the same name. A name already taken gets -2, -3.'),
+              Choices(options: const [(true, 'On'), (false, 'Off')], value: s.importRename, onPick: s.setImportRename),
+              if (s.importRename) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _pattern,
+                  autocorrect: false,
+                  decoration: const InputDecoration(hintText: defaultImportPattern, border: OutlineInputBorder(), isDense: true),
+                  onChanged: s.setImportPattern,
+                ),
+                const SizedBox(height: 6),
+                Text('Example: ${_patternExample()}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                _p(importTokens.map((t) => '${t.$1} ${t.$2}').join(' · ')),
+              ],
+              _h3('Second copy'),
+              _p('Each import is also copied to a second folder (another drive, say), same folders and names. Both copies are checked before the card is safe to format.'),
+              if (s.importBackup.isNotEmpty) Text(s.importBackup, style: const TextStyle(color: C.muted)),
+              const SizedBox(height: 6),
+              Btn(s.importBackup.isEmpty ? 'Choose folder' : 'Change folder', icon: Icons.folder_open, onTap: () async {
+                final dir = await FilePicker.pickDirectory(dialogTitle: 'Also copy imports to');
+                if (dir == null) return;
+                final path = dir.isScheme('file') ? dir.toFilePath() : dir.path;
+                if (p.equals(path, s.importTo) || p.isWithin(s.importTo, path)) {
+                  if (context.mounted) toast(context, 'Pick a folder outside the import folder');
+                  return;
+                }
+                await s.setImportBackup(path);
+              }),
+              if (s.importBackup.isNotEmpty) ...[const SizedBox(height: 6), Btn('Turn off second copy', onTap: () => s.setImportBackup(''))],
             ],
             // Apple's library has no folders.
             if (!media.appleLibrary) _h3(media.useFolders ? 'Subfolders' : 'Folders'),
@@ -326,6 +368,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Choices(options: const [(true, 'On'), (false, 'Off')], value: s.autoTrash, onPick: s.setAutoTrash),
             ],
             _h2('grid', 'Grid'),
+            _h3('Search by content'),
+            _p('Reads what each photo shows, on this device (nothing is uploaded), so the filter can find "dog", "beach" or "birthday cake" and photos get tags like those (in the ✎ dialog, where a tap makes one a keyword). The first read takes a while for a big library and carries on in the background.${s.contentIndexing == null ? '' : ' Reading: ${s.contentIndexing!.done} of ${s.contentIndexing!.total}.'}'),
+            Choices(options: const [(true, 'On'), (false, 'Off')], value: s.contentSearch, onPick: s.setContentSearch),
             _h3('Delete the gaps'),
             _p('Filing a selection into an album also deletes the unselected photos between your first and last pick (shown with a red border). Deletes go to Trash for review first.'),
             Choices(options: const [(true, 'On'), (false, 'Off')], value: s.gridAutoTrash, onPick: s.setGridAutoTrash),

@@ -81,4 +81,22 @@ void main() {
     expect(parseNumber('2,8'), 2.8);
     expect(parseNumber('1/0'), isNull);
   });
+
+  test('content search: Shows, and tags in Any text', () {
+    photoTags = {b.id: ['beach', 'sunset']};
+    showsMatch = (id, q) => id == a.id ? null : q == 'ocean';
+    contentOn = false;
+    expect(m(FilterRule('text', 'contains', 'beach'), b), isFalse);
+    contentOn = true;
+    expect(m(FilterRule('text', 'contains', 'beach'), b), isTrue);
+    expect(m(FilterRule('shows', 'has', 'ocean'), b), isTrue);
+    expect(m(FilterRule('shows', 'lacks', 'ocean'), b), isFalse);
+    expect(m(FilterRule('shows', 'lacks', 'dog'), b), isTrue);
+    // Not read yet: neither way.
+    expect(m(FilterRule('shows', 'has', 'ocean'), a), isFalse);
+    expect(m(FilterRule('shows', 'lacks', 'ocean'), a), isFalse);
+    expect(FilterRule('shows', 'has', 'ocean').describe(), 'Content shows ocean');
+    contentOn = false;
+    showsMatch = null;
+  });
 }

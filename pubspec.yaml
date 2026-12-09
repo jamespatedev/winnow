@@ -12,6 +12,8 @@ dependencies:
   dartssh2: ^2.13.0
   exif: ^3.3.0
   file_picker: ^13.4.1
+  # On-device face models (best shot: eyes open, smiles); Interpreter only, no LiteRT Next runtime.
+  flutter_litert: ^4.3.0
   flutter:
     sdk: flutter
   # Material widgets (out of the Flutter SDK since 3.47).
@@ -41,6 +43,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # MediaPipe face models (Apache-2.0): BlazeFace full range, face landmarks (478), blendshapes (52).
+    # TinyCLIP ViT-8M/16 image and text encoders (MIT; clip.dart), its BPE merges and the auto tag list.
+    - assets/models/
 
 # App icon: `flutter pub run flutter_launcher_icons` regenerates the Android/iOS/macOS/Windows icons from assets/icon.
 flutter_launcher_icons:

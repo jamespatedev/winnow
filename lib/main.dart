@@ -1,5 +1,6 @@
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -22,6 +23,15 @@ void main() => runWinnow();
 void runWinnow() {
   WidgetsFlutterBinding.ensureInitialized();
   initBackground();
+  // TinyCLIP's licence (content search, clip.dart), in Open-source licenses.
+  LicenseRegistry.addLicense(() async* {
+    for (final key in ['assets/models/TinyCLIP-LICENSE.txt', 'packages/winnow/assets/models/TinyCLIP-LICENSE.txt']) {
+      try {
+        yield LicenseEntryWithLineBreaks(const ['TinyCLIP'], await rootBundle.loadString(key));
+        return;
+      } catch (_) {}
+    }
+  });
   runApp(const WinnowApp());
 }
 

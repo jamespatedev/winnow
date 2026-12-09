@@ -131,12 +131,13 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qr "$RUNNER_TEMP/winnow-$WINNOW_VERSION_NAME-ios-unsigned.ipa" Payload)
 
-      # A convenience copy only: a full artifact store (private repos have a quota) shouldn't fail the build.
+      # A convenience copy only, on a manual run (Run workflow): each push's ~100 MB per OS filled the account's
+      # artifact storage quota (shared by all private repos, averaged over the month). Releases go on the public repo.
       - uses: actions/upload-artifact@v4
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         with:
-          retention-days: 3
+          retention-days: 1
           name: winnow-iOS-${{ env.WINNOW_VERSION_CODE }}
           path: ${{ runner.temp }}/winnow-*.ipa
 

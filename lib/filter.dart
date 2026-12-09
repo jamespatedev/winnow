@@ -4,7 +4,7 @@ import 'models.dart';
 // The grid and gallery's filter: rules the user adds, each a field (description, date, rating…), a condition that
 // fits that field (contains, before, at least…) and a value. All of them must match, or any one (the user's choice).
 
-enum FieldKind { text, words, choice, number, date }
+enum FieldKind { text, words, choice, number, date, content }
 
 /// A field a rule can test.
 class FilterField {
@@ -28,6 +28,7 @@ class FilterField {
 final filterFields = <FilterField>[
   const FilterField('text', 'Any text', FieldKind.text),
   const FilterField('description', 'Description', FieldKind.text),
+  FilterField('shows', 'Content', FieldKind.content, when: () => contentOn),
   FilterField('keyword', 'Keyword', FieldKind.words, when: () => keywordsOn),
   const FilterField('name', 'File name', FieldKind.text),
   const FilterField('folder', 'Folder', FieldKind.text),
@@ -77,6 +78,7 @@ const filterOps = <FieldKind, List<(String, String, int)>>{
     ('any', 'has any', 0),
     ('none', 'has none', 0),
   ],
+  FieldKind.content: [('has', 'shows', 1), ('lacks', "doesn't show", 1)],
   FieldKind.choice: [('is', 'is', 1), ('isnt', "isn't", 1)],
   FieldKind.number: [('min', 'at least', 1), ('max', 'at most', 1), ('eq', 'is', 1), ('between', 'between', 2)],
   FieldKind.date: [('on', 'on', 1), ('before', 'before', 1), ('after', 'after', 1), ('between', 'between', 2)],
@@ -124,6 +126,7 @@ class FilterRule {
           _ => [
               photoNotes[i.id] ?? '',
               ...?photoKeywords[i.id],
+              if (contentOn) ...?photoTags[i.id],
               i.name,
               i.bucket,
               album?.call(i) ?? '',
@@ -149,6 +152,10 @@ class FilterRule {
           'none' => ks.isEmpty,
           _ => ks.contains(q),
         };
+      case FieldKind.content:
+        // A photo not read yet matches neither way.
+        final m = showsMatch?.call(i.id, value);
+        return m != null && (op == 'lacks' ? !m : m);
       case FieldKind.choice:
         final v = switch (field) {
           'type' => i.isVideo ? 'video' : 'photo',

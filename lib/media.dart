@@ -163,8 +163,8 @@ final _fresh = <String, AssetEntity>{};
 
 AssetEntity _entity(Item item) => _fresh[item.id] ?? item.entity!;
 
-/// Whether [item] can be turned here: photos on Android (JPEG, PNG, WebP; the phone says about others), JPEGs, RAWs
-/// and MP4/MOV videos on a computer. Not videos on the phone, nor the Apple Photos library yet.
+/// Whether [item] can be turned here: photos on Android (JPEG, PNG, WebP; the phone says about others), JPEGs,
+/// HEICs, RAWs and MP4/MOV videos on a computer. Not videos on the phone, nor the Apple Photos library yet.
 bool canRotate(Item item) {
   if (item.entity != null) return !item.isVideo && Platform.isAndroid;
   return desktopFeatures?.canRotatePath(item.path!) ?? false;

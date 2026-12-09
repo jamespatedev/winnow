@@ -62,6 +62,24 @@ List<String> knownKeywords() {
   return n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!));
 }
 
+/// Content search (clip.dart): each photo's automatic tags by id, and whether it's on (kept in step by AppState).
+var photoTags = <String, List<String>>{};
+var contentOn = false;
+
+/// Whether photo [id] shows [query]: null while either isn't read yet (set by AppState).
+bool? Function(String id, String query)? showsMatch;
+
+/// Every automatic tag in use, most used first, for suggestions.
+List<String> knownTags() {
+  final n = <String, int>{};
+  for (final ts in photoTags.values) {
+    for (final t in ts) {
+      n[t] = (n[t] ?? 0) + 1;
+    }
+  }
+  return n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!));
+}
+
 /// Whether camera, lens and exposure can be filtered on (on a computer, where scanning reads them; set by AppState).
 var shotFieldsOn = false;
 

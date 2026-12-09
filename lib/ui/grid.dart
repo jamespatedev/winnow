@@ -883,6 +883,12 @@ Future<void> showFilter(BuildContext context, AppState s) {
                       onPick: (v) => s.setFilter(f.matching(any: v)),
                     ),
                   ),
+                if (s.contentIndexing case final p? when f.rules.any((r) => r.field == 'shows'))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('Reading photos for content search: ${p.done} of ${p.total}. More match as it goes.',
+                        style: const TextStyle(color: C.muted, fontSize: 13)),
+                  ),
                 for (final (i, r) in f.rules.indexed)
                   _RuleRow(
                     key: ValueKey('rule ${r.id} ${r.field}'),
@@ -973,6 +979,7 @@ class _RuleRow extends StatelessWidget {
             _menu(v.isEmpty ? '' : v, [('', 'Stars…'), for (var n = 0; n <= 5; n++) ('$n', n == 0 ? 'Unrated' : stars(n))], on),
           FieldKind.number => text(v, rule.field == 'shutter' ? '1/250' : 'Number', on, number: rule.field != 'shutter', suffix: f.unit),
           FieldKind.words => suggest(v, 'Keyword', knownKeywords, on),
+          FieldKind.content => suggest(v, 'Anything: dog, beach, red car', knownTags, on),
           FieldKind.text when rule.field == 'camera' || rule.field == 'lens' =>
             suggest(v, f.label, () => knownShotValues?.call(rule.field) ?? const [], on),
           FieldKind.text => text(v, 'Text', on),

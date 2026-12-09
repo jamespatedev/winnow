@@ -12,6 +12,7 @@ import '../models.dart';
 import '../state.dart';
 import 'album_sheet.dart';
 import 'common.dart';
+import 'faces.dart';
 import '../desktop.dart';
 
 /// The swipe screen: one photo (swipe right = keep into the green album, left = delete) or a burst card.
@@ -67,6 +68,8 @@ class _CullScreenState extends State<CullScreen> {
   /// video, undo (also ⌘Z / Ctrl+Z), full size, search albums (also ⌘F / Ctrl+F).
   @override
   Widget build(BuildContext context) {
+    // The next bursts get measured now, so their Best badge is ready when they come up (async; no rebuild here).
+    s.measureAhead();
     void fling(Dir dir) {
       if (s.current != null) card.currentState?.fling(dir, fx: false);
     }
@@ -101,6 +104,7 @@ class _CullScreenState extends State<CullScreen> {
                   if (cur != null) FullView.open(context, s.group, cur);
                 }),
                 ('review.best', s.pickBest),
+                ('review.faces', s.toggleFaceCloseUps),
                 ('review.compare', () {
                   // A burst, its shots side by side (desktop).
                   if (media.desktop && s.group.length > 1) desktopFeatures?.openCompare(context, s, s.group);
@@ -238,9 +242,17 @@ class _CullScreenState extends State<CullScreen> {
       ),
       if (cur.isVideo && playing != cur.id)
         PlayButton(seconds: cur.duration, onTap: () => setState(() => playing = cur.id)),
+      // In a burst, the faces up close (F), to compare eyes and expressions shot to shot.
+      if (s.isGroup && s.faceCloseUps)
+        Positioned(
+          right: 8,
+          top: 8,
+          child: IgnorePointer(child: FaceCloseUps(cur, s.facesOf(cur), size: media.desktop ? 96 : 60, max: media.desktop ? 6 : 4)),
+        ),
     ]);
     if (!s.isGroup) return large;
     final best = s.bestOf(g);
+    final strong = s.standoutsOf(g), bad = s.flawsOf(g);
     return LayoutBuilder(builder: (context, box) {
       final gridH = box.maxHeight * s.gridFrac;
       return Column(children: [
@@ -301,7 +313,7 @@ class _CullScreenState extends State<CullScreen> {
                   child: Row(children: [
                     for (final (n, item) in row.items.indexed) ...[
                       if (n > 0) const SizedBox(width: 3),
-                      _burstCell(item, row.h, g.indexOf(item), best: best?.id == item.id ? best!.reason : null),
+                      _burstCell(item, row.h, g.indexOf(item), best: best?.id == item.id ? best!.reason : null, strong: strong[item.id], bad: bad[item.id]),
                     ],
                   ]),
                 ),
@@ -312,7 +324,7 @@ class _CullScreenState extends State<CullScreen> {
     });
   }
 
-  Widget _burstCell(Item item, double h, int i, {String? best}) {
+  Widget _burstCell(Item item, double h, int i, {String? best, List<String>? strong, List<String>? bad}) {
     final checked = s.selected.contains(item.id);
     return GestureDetector(
       onTap: () => i == s.focus ? s.toggleCheck(item.id) : s.setFocus(i),
@@ -323,7 +335,10 @@ class _CullScreenState extends State<CullScreen> {
         child: _fx(item, Stack(fit: StackFit.expand, children: [
           PhotoThumb(item, height: h),
           if (item.isVideo) const Positioned(bottom: 6, right: 6, child: VideoBadge()),
-          if (best != null) Positioned(bottom: 5, left: 5, child: BestBadge(reason: best)),
+          // What it does well on top, what's wrong at the bottom.
+          if (best != null) Positioned(top: 5, left: 5, child: BestBadge(reason: best)),
+          if (best == null && strong != null) Positioned(top: 5, left: 5, child: StrongBadge(strong)),
+          if (bad != null) Positioned(bottom: 5, left: 5, right: item.isVideo ? 40 : 5, child: Align(alignment: Alignment.bottomLeft, child: FlawBadge(bad))),
           if (i == s.focus || checked)
             IgnorePointer(
               child: DecoratedBox(
@@ -729,6 +744,44 @@ class CardZoomView extends StatelessWidget {
 }
 
 /// "Best" on the burst photo best.dart suggests, with why on hover or long press.
+/// What a photo that isn't the burst's best does best ("Sharpest", "Eyes open"…): quieter than the Best badge.
+class StrongBadge extends StatelessWidget {
+  const StrongBadge(this.what, {super.key});
+  final List<String> what;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: '${what.join(', ')} of the burst',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(8)),
+          child: Text(what.join(' · '), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white70)),
+        ),
+      );
+}
+
+/// What's wrong with a photo against the rest of its burst ("Blurry", "Eyes closed"…), in red.
+class FlawBadge extends StatelessWidget {
+  const FlawBadge(this.what, {super.key});
+  final List<String> what;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: '${what.join(', ')}, against the rest of the burst',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(color: C.trash.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(8)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (what.contains('Eyes closed')) ...[const Icon(Icons.visibility_off, size: 12, color: Colors.white), const SizedBox(width: 3)],
+            Flexible(
+              child: Text(what.join(' · '),
+                  overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
+            ),
+          ]),
+        ),
+      );
+}
+
 class BestBadge extends StatelessWidget {
   const BestBadge({super.key, required this.reason});
   final String reason;
