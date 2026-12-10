@@ -86,6 +86,7 @@ class SyncAlbums extends StatelessWidget {
   Future<void> _pick(BuildContext context) async {
     final all = _albums;
     final skip = {...?s.syncSkip[storeKey]}..retainAll(all.map((a) => a.id));
+    final counts = s.albumCounts;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -105,8 +106,12 @@ class SyncAlbums extends StatelessWidget {
                         for (final a in all)
                           CheckboxListTile(
                             dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            activeColor: C.accent,
                             value: !skip.contains(a.id),
-                            title: Text(a.name),
+                            title: Text(albumTitle(a)),
+                            secondary: Text('${counts[a.id] ?? 0}', style: const TextStyle(color: C.muted)),
                             onChanged: (v) => set(() => v == true ? skip.remove(a.id) : skip.add(a.id)),
                           ),
                       ]),
