@@ -17,7 +17,7 @@ import '../info.dart';
 import '../cardimport.dart';
 import 'common.dart';
 import 'key_settings.dart';
-import 'stores.dart' show existingAlbumsHelp, rawHelp;
+import 'stores.dart' show SyncAlbums, existingAlbumsHelp, rawHelp;
 
 const _sections = [
   ('general', 'General'),
@@ -649,6 +649,7 @@ class _ImmichScreenState extends State<ImmichScreen> {
               onPick: (v) => s.saveImmich(raw: v),
             ),
           ],
+          SyncAlbums(s, 'immich'),
           const SizedBox(height: 16),
           const Text('Share albums with', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),

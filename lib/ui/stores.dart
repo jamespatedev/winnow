@@ -3,6 +3,7 @@ import 'package:winnow_native/winnow_native.dart';
 
 import '../gphotos.dart';
 import '../media.dart' as media;
+import '../models.dart';
 import '../state.dart';
 import '../store.dart';
 import '../stores.dart';
@@ -73,6 +74,74 @@ Widget _choice<T>(String label, String? help, List<(T, String)> options, T value
 const rawHelp = 'A photo shot as RAW and JPEG is one photo here. Upload sends the RAW with it (and its .xmp edits, to file '
     'storage); JPEG only leaves the RAW on this computer.';
 
+/// Which Winnow albums go to integration [storeKey]: all by default; the ones turned off stay on the device.
+class SyncAlbums extends StatelessWidget {
+  const SyncAlbums(this.s, this.storeKey, {super.key});
+
+  final AppState s;
+  final String storeKey;
+
+  List<Album> get _albums => [for (final a in s.albums) if (!a.retired) a]..sort((a, b) => b.lastUsedAt.compareTo(a.lastUsedAt));
+
+  Future<void> _pick(BuildContext context) async {
+    final all = _albums;
+    final skip = {...?s.syncSkip[storeKey]}..retainAll(all.map((a) => a.id));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Albums'),
+          content: SizedBox(
+            width: 400,
+            child: all.isEmpty
+                ? const Text('No albums yet.')
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    Row(children: [
+                      TextButton(onPressed: () => set(skip.clear), child: const Text('All')),
+                      TextButton(onPressed: () => set(() => skip.addAll(all.map((a) => a.id))), child: const Text('None')),
+                    ]),
+                    Flexible(
+                      child: ListView(shrinkWrap: true, children: [
+                        for (final a in all)
+                          CheckboxListTile(
+                            dense: true,
+                            value: !skip.contains(a.id),
+                            title: Text(a.name),
+                            onChanged: (v) => set(() => v == true ? skip.remove(a.id) : skip.add(a.id)),
+                          ),
+                      ]),
+                    ),
+                  ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) await s.setSyncSkip(storeKey, skip);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = _albums;
+    final off = all.where((a) => !s.syncsAlbum(storeKey, a.id)).length;
+    final on = all.length - off;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 14),
+      const Text('Albums', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      _muted(off == 0
+          ? 'Every album, and new ones too.'
+          : '$on of ${all.length} albums. New albums upload too; the ones turned off stay on this device '
+              '(anything already uploaded stays there).'),
+      const SizedBox(height: 6),
+      Btn('Choose albums', onTap: () => _pick(context)),
+    ]);
+  }
+}
+
 /// The options every integration has: upload on/off, network, background, videos, RAW, and its status.
 List<Widget> _options(
   AppState s,
@@ -87,6 +156,8 @@ List<Widget> _options(
   required ValueChanged<String> setBackground,
   required ValueChanged<bool> setVideos,
   required ValueChanged<bool> setRaw,
+  // The integration's key, for its album choice ('immich', 'google' or a store's).
+  required String storeKey,
   // On the device itself (Apple albums): no network options, nothing is uploaded.
   bool local = false,
 }) {
@@ -103,6 +174,7 @@ List<Widget> _options(
     _choice('Videos', null, [(true, local ? 'Into albums' : 'Upload'), (false, local ? 'Leave out' : media.desktop ? 'Computer only' : 'Phone only')], videos, setVideos),
     // A photo's RAW (IMG_1234.CR2 beside IMG_1234.JPG) is one photo in Winnow; this is whether it goes up too.
     if (media.useFolders && !local) _choice('RAW files', rawHelp, const [(true, 'Upload'), (false, 'JPEG only')], raw, setRaw),
+    SyncAlbums(s, storeKey),
     if (enabled) ...[
       const SizedBox(height: 12),
       Text(
@@ -271,6 +343,7 @@ class _StoreScreenState extends State<StoreScreen> implements SignInUi {
         background: c.background,
         videos: c.videos,
         raw: c.raw,
+        storeKey: def.key,
         local: def.library,
         setEnabled: (on) async {
           await _save();
@@ -357,6 +430,7 @@ class _GoogleScreenState extends State<GoogleScreen> {
       ..._options(
         s,
         'Google Photos',
+        storeKey: 'google',
         enabled: c.enabled,
         wifiOnly: c.wifiOnly,
         background: c.background,
