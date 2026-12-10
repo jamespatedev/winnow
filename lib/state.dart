@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:path/path.dart' as p;
+import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -980,6 +981,34 @@ class AppState extends ChangeNotifier {
   /// Reading progress (null when not reading).
   ({int done, int total})? contentIndexing;
 
+  /// Why content reading is paused (shown with its progress), or null while it reads.
+  String? contentWaiting;
+
+  /// On a phone, the first read of a whole library is heavy: it runs only while charging or above 30% battery
+  /// (at low charge a burst of work can make the phone shut down), and waits while a video plays.
+  Future<bool> _contentGo() async {
+    if (videosPlaying.isNotEmpty) return _contentWait('while a video plays');
+    if (media.desktop) return _contentWait(null);
+    try {
+      final b = Battery();
+      final state = await b.batteryState;
+      if (state == BatteryState.charging || state == BatteryState.full) return _contentWait(null);
+      if (await b.batteryLevel < 30) return _contentWait('until the phone charges (battery under 30%)');
+    } catch (_) {
+      // No battery reading (an emulator, say): carry on.
+    }
+    return _contentWait(null);
+  }
+
+  bool _contentWait(String? why) {
+    if (why != contentWaiting) {
+      contentWaiting = why;
+      changed();
+    }
+    return why == null;
+  }
+
+
   /// Search vectors, and which photos match each, by search.
   final _queryVecs = <String, Float32List?>{};
   final _matches = <String, Map<String, bool>>{};
@@ -1037,6 +1066,10 @@ class AppState extends ChangeNotifier {
       contentIndexing = (done: 0, total: total);
       changed();
       while (contentSearch && left.isNotEmpty) {
+        if (!await _contentGo()) {
+          await Future<void>.delayed(const Duration(seconds: 20));
+          continue;
+        }
         final batch = left.take(8).toList();
         left = left.sublist(batch.length);
         final px = [for (final i in batch) await _contentPixels(i)];
@@ -1066,6 +1099,7 @@ class AppState extends ChangeNotifier {
     } finally {
       _contentRunning = false;
       contentIndexing = null;
+      contentWaiting = null;
       _syncTags();
       changed();
     }

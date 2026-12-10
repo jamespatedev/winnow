@@ -585,6 +585,7 @@ class _PreviewState extends State<Preview> {
     if (f == null || !mounted) return;
     final c = VideoPlayerController.file(f);
     _video = c;
+    videosPlaying.add(this);
     await c.initialize();
     if (!mounted || _video != c) return c.dispose();
     c.addListener(() {
@@ -597,6 +598,7 @@ class _PreviewState extends State<Preview> {
   void _stop() {
     final c = _video;
     _video = null;
+    videosPlaying.remove(this);
     c?.dispose();
   }
 

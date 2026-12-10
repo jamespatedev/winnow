@@ -336,7 +336,7 @@ class _CullScreenState extends State<CullScreen> {
           PhotoThumb(item, height: h),
           if (item.isVideo) const Positioned(bottom: 6, right: 6, child: VideoBadge()),
           // What it does well on top, what's wrong at the bottom.
-          if (best != null) Positioned(top: 5, left: 5, child: BestBadge(reason: best)),
+          if (best != null) Positioned(top: 5, left: 5, right: 5, child: Align(alignment: Alignment.topLeft, child: BestBadge(reason: best))),
           if (best == null && strong != null) Positioned(top: 5, left: 5, child: StrongBadge(strong)),
           if (bad != null) Positioned(bottom: 5, left: 5, right: item.isVideo ? 40 : 5, child: Align(alignment: Alignment.bottomLeft, child: FlawBadge(bad))),
           if (i == s.focus || checked)
@@ -789,14 +789,25 @@ class BestBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
         message: reason,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(8)),
-          child: const Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.auto_awesome, size: 12, color: C.keep),
-            SizedBox(width: 3),
-            Text('Best', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
-          ]),
+        // The reason shows on the badge itself (a phone has no hover for the tooltip), cut short on a narrow tile.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 260),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(8)),
+            child: Text.rich(
+              TextSpan(children: [
+                const WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Padding(padding: EdgeInsets.only(right: 3), child: Icon(Icons.auto_awesome, size: 12, color: C.keep))),
+                const TextSpan(text: 'Best', style: TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                TextSpan(text: ' · $reason', style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white70)),
+              ]),
+              style: const TextStyle(fontSize: 11),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ),
       );
 }

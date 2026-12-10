@@ -619,7 +619,8 @@ class _GridScreenState extends State<GridScreen> {
           Opacity(opacity: doomed ? 0.55 : 1, child: PhotoThumb(item, height: h)),
           if (item.isVideo) const Positioned(bottom: 6, right: 6, child: VideoBadge()),
           if (checked) const Positioned(top: 5, left: 5, child: CheckBadge()),
-          if (shot?.best != null) Positioned(top: checked ? 34 : 5, left: 5, child: BestBadge(reason: shot!.best!)),
+          if (shot?.best != null)
+            Positioned(top: checked ? 34 : 5, left: 5, right: 20, child: Align(alignment: Alignment.topLeft, child: BestBadge(reason: shot!.best!))),
           if (shot != null && shot.best == null && shot.strong != null)
             Positioned(top: checked ? 34 : 5, left: 5, right: 20, child: Align(alignment: Alignment.topLeft, child: StrongBadge(shot.strong!))),
           if (shot?.bad != null)
@@ -917,7 +918,7 @@ Future<void> showFilter(BuildContext context, AppState s) {
                 if (s.contentIndexing case final p? when f.rules.any((r) => r.field == 'shows'))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Reading photos for content search: ${p.done} of ${p.total}. More match as it goes.',
+                    child: Text('Reading photos for content search: ${p.done} of ${p.total}${s.contentWaiting == null ? '' : ', paused ${s.contentWaiting}'}. More match as it goes.',
                         style: const TextStyle(color: C.muted, fontSize: 13)),
                   ),
                 for (final (i, r) in f.rules.indexed)

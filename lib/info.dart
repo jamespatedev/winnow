@@ -66,6 +66,9 @@ List<String> knownKeywords() {
 var photoTags = <String, List<String>>{};
 var contentOn = false;
 
+/// Videos playing now (their players): content search's background reading waits while any is.
+final videosPlaying = <Object>{};
+
 /// Whether photo [id] shows [query]: null while either isn't read yet (set by AppState).
 bool? Function(String id, String query)? showsMatch;
 

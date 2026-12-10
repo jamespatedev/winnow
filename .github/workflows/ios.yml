@@ -28,9 +28,9 @@ jobs:
     runs-on: ${{ github.repository == 'jamespatedev/winnow-desktop' && fromJSON('["self-hosted", "macOS"]') || 'macos-latest' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: 3.50.2
           channel: stable
@@ -133,7 +133,7 @@ jobs:
 
       # A convenience copy only, on a manual run (Run workflow): each push's ~100 MB per OS filled the account's
       # artifact storage quota (shared by all private repos, averaged over the month). Releases go on the public repo.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         with:
@@ -141,7 +141,7 @@ jobs:
           name: winnow-iOS-${{ env.WINNOW_VERSION_CODE }}
           path: ${{ runner.temp }}/winnow-*.ipa
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         if: github.ref_type == 'tag'
         with:
           files: ${{ runner.temp }}/winnow-*.ipa

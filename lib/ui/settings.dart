@@ -369,7 +369,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             _h2('grid', 'Grid'),
             _h3('Search by content'),
-            _p('Reads what each photo shows, on this device (nothing is uploaded), so the filter can find "dog", "beach" or "birthday cake" and photos get tags like those (in the ✎ dialog, where a tap makes one a keyword). The first read takes a while for a big library and carries on in the background.${s.contentIndexing == null ? '' : ' Reading: ${s.contentIndexing!.done} of ${s.contentIndexing!.total}.'}'),
+            _p('Reads what each photo shows, on this device (nothing is uploaded), so the filter can find "dog", "beach" or "birthday cake" and photos get tags like those (in the ✎ dialog, where a tap makes one a keyword). The first read takes a while for a big library and carries on in the background.${s.contentIndexing == null ? '' : ' Reading: ${s.contentIndexing!.done} of ${s.contentIndexing!.total}${s.contentWaiting == null ? '' : ', paused ${s.contentWaiting}'}.'}${media.desktop ? '' : ' On a phone it reads only while charging or above 30% battery.'}'),
             Choices(options: const [(true, 'On'), (false, 'Off')], value: s.contentSearch, onPick: s.setContentSearch),
             _h3('Delete the gaps'),
             _p('Filing a selection into an album also deletes the unselected photos between your first and last pick (shown with a red border). Deletes go to Trash for review first.'),

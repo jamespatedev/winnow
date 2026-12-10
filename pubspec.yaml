@@ -32,6 +32,7 @@ dependencies:
   winnow_native:
     path: packages/winnow_native
   workmanager: ^0.10.0
+  battery_plus: ^7.1.2
 
 dev_dependencies:
   integration_test:
