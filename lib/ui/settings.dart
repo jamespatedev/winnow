@@ -679,12 +679,12 @@ class _ImmichScreenState extends State<ImmichScreen> {
           if (s.immich.enabled) ...[
             const SizedBox(height: 8),
             Text(
-              '${sync.running ? 'Uploading… ${sync.pending} to go' : sync.waitingWifi ? '${sync.pending} waiting for Wi-Fi' : (sync.pending > 0 ? '${sync.pending} waiting' : 'Everything kept is in Immich.')}${sync.done > 0 ? ' · ${sync.done} done this session' : ''}',
+              '${sync.running ? 'Uploading… ${sync.pending} to go' : s.syncElsewhere ? 'Uploading in the background…' : sync.waitingWifi ? '${sync.pending} waiting for Wi-Fi' : (sync.pending > 0 ? '${sync.pending} waiting' : 'Everything kept is in Immich.')}${sync.done > 0 ? ' · ${sync.done} done this session' : ''}',
               style: const TextStyle(color: C.muted),
             ),
             if (s.errorFor('Immich').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(s.errorFor('Immich'), style: const TextStyle(color: C.trash))),
             const SizedBox(height: 8),
-            Btn('Upload now', onTap: sync.running || !ready ? null : s.runSync),
+            Btn('Upload now', onTap: sync.running || s.syncElsewhere || !ready ? null : s.runSync),
           ],
         ]),
       ),

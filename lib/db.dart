@@ -109,6 +109,28 @@ class Db {
 
   Future<void> setMeta(String key, Object? value) => put('meta', key, value);
 
+  /// Takes lease [key] for [owner] if it's free, expired or already [owner]'s, for [ttl]. Atomic across isolates (the
+  /// background upload runs in its own, with its own state): one write transaction checks and takes it.
+  Future<bool> lease(String key, String owner, Duration ttl) => _db.transaction((t) async {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final rows = await t.query('meta', where: 'id = ?', whereArgs: [key]);
+        if (rows.isNotEmpty) {
+          final j = jsonDecode(rows.first['json'] as String);
+          if (j is Map && j['owner'] != owner && ((j['until'] as num?) ?? 0) > now) return false;
+        }
+        await t.insert('meta', {'id': key, 'json': jsonEncode({'owner': owner, 'until': now + ttl.inMilliseconds})},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+        return true;
+      }, exclusive: true);
+
+  /// Gives lease [key] back, if [owner] still holds it.
+  Future<void> release(String key, String owner) => _db.transaction((t) async {
+        final rows = await t.query('meta', where: 'id = ?', whereArgs: [key]);
+        if (rows.isEmpty) return;
+        final j = jsonDecode(rows.first['json'] as String);
+        if (j is Map && j['owner'] == owner) await t.delete('meta', where: 'id = ?', whereArgs: [key]);
+      }, exclusive: true);
+
   Future<Map<String, Object?>> allMeta() async {
     final rows = await _db.query('meta');
     return {for (final r in rows) r['id'] as String: jsonDecode(r['json'] as String)};

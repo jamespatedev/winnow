@@ -185,6 +185,8 @@ List<Widget> _options(
       Text(
         sync.running
             ? 'Uploading… ${sync.pending} to go'
+            : s.syncElsewhere
+                ? 'Uploading in the background…'
             : sync.waitingWifi
                 ? '${sync.pending} waiting for Wi-Fi'
                 : (sync.pending > 0 ? '${sync.pending} waiting' : local ? 'Everything kept is in its album.' : 'Everything kept is backed up.'),
@@ -193,7 +195,7 @@ List<Widget> _options(
       if (error.isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: 6), child: Text(error, style: const TextStyle(color: C.trash))),
       const SizedBox(height: 8),
-      Btn('Upload now', onTap: sync.running ? null : s.runSync),
+      Btn('Upload now', onTap: sync.running || s.syncElsewhere ? null : s.runSync),
     ],
   ];
 }

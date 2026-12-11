@@ -172,6 +172,14 @@ class AppState extends ChangeNotifier {
   SyncStatus sync = const SyncStatus();
   Timer? _syncTimer;
   bool _syncing = false;
+
+  /// This copy of the app, for the sync lease: the background upload is another copy, with its own [_syncing].
+  final _syncOwner = '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 32)}';
+  static const _leaseTtl = Duration(minutes: 3);
+  Timer? _syncRetry;
+
+  /// The background upload is syncing: this copy waits for it (Upload now is off meanwhile).
+  bool syncElsewhere = false;
   bool _syncAgain = false;
 
   int _rev = 0;
@@ -2925,6 +2933,20 @@ class AppState extends ChangeNotifier {
       return;
     }
     _syncing = true;
+    // The other copy (the background upload, or the app while this is the background one) may be syncing: two at once
+    // upload the same photos twice and each make their own albums.
+    if (!await db.lease('syncLease', _syncOwner, _leaseTtl)) {
+      _syncing = false;
+      if (!_background) {
+        syncElsewhere = true;
+        changed();
+        _syncRetry?.cancel();
+        _syncRetry = Timer(const Duration(minutes: 1), runSync);
+      }
+      return;
+    }
+    syncElsewhere = false;
+    final renew = Timer.periodic(const Duration(minutes: 1), (_) => db.lease('syncLease', _syncOwner, _leaseTtl));
     _done = 0;
     final errors = <String>[];
     // One failing integration doesn't stop the others.
@@ -2943,6 +2965,7 @@ class AppState extends ChangeNotifier {
       do {
         _syncAgain = false;
         errors.clear();
+        await _freshRemoteIds();
         // Albums already there first, so photos filed into them go to the same album, not a second one.
         if (doImmich && immich.pullAlbums && _duePull('immich')) await run('Immich', () => pullAlbumsNow('immich'));
         if (doImmich) await run('Immich', _syncImmich);
@@ -2963,8 +2986,23 @@ class AppState extends ChangeNotifier {
       // Never leave a stale "up to date" behind.
       sync = SyncStatus(done: _done, error: [...errors, '$e'.replaceFirst('Exception: ', '')].join('\n'));
     } finally {
+      renew.cancel();
+      await db.release('syncLease', _syncOwner);
       _syncing = false;
       changed();
+    }
+  }
+
+  /// Album ids in each service as saved, for albums this copy loaded before the other copy (background upload, or the
+  /// app) made them there: without these it would make a second album of the same name.
+  Future<void> _freshRemoteIds() async {
+    final saved = {for (final j in await db.all('albums')) j['id']: Album.fromJson(j)};
+    for (final a in albums) {
+      final d = saved[a.id];
+      if (d == null) continue;
+      a.googleAlbumId ??= d.googleAlbumId;
+      a.immichAlbumId ??= d.immichAlbumId;
+      a.remoteIds = {...d.remoteIds, ...a.remoteIds};
     }
   }
 
