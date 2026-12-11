@@ -27,6 +27,20 @@ Future<void> initBackground() async {
   await Workmanager().initialize(backgroundMain);
 }
 
+/// Finishes an upload in the background: Winnow left the screen mid-sync, and the phone cuts an app's network soon
+/// after. Runs once, as soon as there's a network.
+Future<void> uploadInBackground() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await Workmanager().registerOneOffTask(
+      '$_task-now',
+      _task,
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+      constraints: Constraints(networkType: NetworkType.connected),
+    );
+  } catch (_) {}
+}
+
 /// Registers or cancels the periodic upload: runs if any integration that's on wants background upload (one entry
 /// each in [wants]); only while charging / only on Wi-Fi when every one of them asks for that.
 Future<void> scheduleBackground(List<({String bg, bool wifi})> wants) async {

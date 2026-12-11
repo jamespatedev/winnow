@@ -173,6 +173,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   /// Coming back to the app (after taking photos, or from Android settings): pick up changes.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && s.sync.running) uploadInBackground();
     if (state != AppLifecycleState.resumed) return;
     if (s.screen == Screen.access) {
       s.init();

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:winnow_native/winnow_native.dart';
@@ -8,6 +10,23 @@ import 'models.dart';
 // Google Photos (Library API, 2025 rules): Winnow uploads kept photos and files them into albums it creates with the
 // same names. It can only see and change what it made itself: no access to the rest of the library, and no delete
 // (only take its own photos out of its own albums).
+
+/// A connection that dropped or timed out (the phone cuts an app's network soon after it leaves the screen), as
+/// opposed to an answer from the server.
+bool netDropped(Object e) =>
+    e is SocketException || e is http.ClientException || e is HttpException || e is TlsException || e is TimeoutException;
+
+/// Runs [f], again after 2 s and 6 s if the connection drops. Only for calls that are safe to repeat.
+Future<T> retryNet<T>(Future<T> Function() f) async {
+  for (var n = 0;; n++) {
+    try {
+      return await f();
+    } catch (e) {
+      if (!netDropped(e) || n >= 2) rethrow;
+      await Future<void>.delayed(Duration(seconds: n == 0 ? 2 : 6));
+    }
+  }
+}
 
 const googleScopes = [
   'https://www.googleapis.com/auth/photoslibrary.appendonly',
@@ -121,7 +140,14 @@ class GPhotosApi {
     return token == null ? null : GPhotosApi._(token);
   }
 
-  Future<Map<String, Object?>> _call(String method, String path, [Object? body]) async {
+  // Making photos or albums isn't repeated: if the first try got through but its answer was lost, a second would make
+  // a duplicate. Everything else (reads, renames, adding to and taking out of albums) is safe to repeat.
+  Future<Map<String, Object?>> _call(String method, String path, [Object? body]) =>
+      method == 'POST' && (path == '/albums' || path == '/mediaItems:batchCreate')
+          ? _call1(method, path, body)
+          : retryNet(() => _call1(method, path, body));
+
+  Future<Map<String, Object?>> _call1(String method, String path, [Object? body]) async {
     final req = http.Request(method, Uri.parse('$_base$path'))
       ..headers.addAll({'Authorization': 'Bearer $_token', 'Content-Type': 'application/json'});
     if (body != null) req.body = jsonEncode(body);
@@ -137,7 +163,10 @@ class GPhotosApi {
   }
 
   /// Uploads the original bytes; returns an upload token for [create].
-  Future<String> upload(Item item) async {
+  /// An upload token is only used by [create], so sending the bytes again is harmless.
+  Future<String> upload(Item item) => retryNet(() => _upload(item));
+
+  Future<String> _upload(Item item) async {
     final file = await item.file();
     if (file == null) throw Exception('could not read ${item.name}');
     final req = http.StreamedRequest('POST', Uri.parse('$_base/uploads'))

@@ -178,6 +178,21 @@ class AppState extends ChangeNotifier {
   static const _leaseTtl = Duration(minutes: 3);
   Timer? _syncRetry;
 
+  /// Before each upload: still this copy's turn? A copy the phone froze in the background (its lease lapsed and the
+  /// background upload took over) would otherwise go on with its old list and upload photos a second time.
+  Future<void> _holdLease() async {
+    if (!await db.lease('syncLease', _syncOwner, _leaseTtl)) throw const _LeaseLost();
+  }
+
+  /// A dropped connection: the phone stops an app's network soon after it leaves the screen.
+  String _dropped() {
+    if (!_background) {
+      _syncRetry?.cancel();
+      _syncRetry = Timer(const Duration(seconds: 30), runSync);
+    }
+    return "The connection dropped (Winnow left the screen, or the network changed). It carries on by itself.";
+  }
+
   /// The background upload is syncing: this copy waits for it (Upload now is off meanwhile).
   bool syncElsewhere = false;
   bool _syncAgain = false;
@@ -2936,7 +2951,13 @@ class AppState extends ChangeNotifier {
     _syncing = true;
     // The other copy (the background upload, or the app while this is the background one) may be syncing: two at once
     // upload the same photos twice and each make their own albums.
-    if (!await db.lease('syncLease', _syncOwner, _leaseTtl)) {
+    var got = await db.lease('syncLease', _syncOwner, _leaseTtl);
+    // The background copy waits out a lease the app left when the phone froze it (it lapses within [_leaseTtl]).
+    for (var n = 0; !got && _background && n < 14; n++) {
+      await Future<void>.delayed(const Duration(seconds: 15));
+      got = await db.lease('syncLease', _syncOwner, _leaseTtl);
+    }
+    if (!got) {
       _syncing = false;
       if (!_background) {
         syncElsewhere = true;
@@ -2957,8 +2978,10 @@ class AppState extends ChangeNotifier {
       changed();
       try {
         await f();
+      } on _LeaseLost {
+        rethrow;
       } catch (e) {
-        errors.add('$name: ${'$e'.replaceFirst('Exception: ', '')}');
+        errors.add('$name: ${netDropped(e) ? _dropped() : '$e'.replaceFirst('Exception: ', '')}');
       }
     }
 
@@ -2983,6 +3006,14 @@ class AppState extends ChangeNotifier {
         pending: waiting || errors.isNotEmpty ? await _pendingCount() : 0,
         error: errors.join('\n'),
       );
+    } on _LeaseLost {
+      // The background upload took over; this screen shows its progress meanwhile.
+      syncElsewhere = !_background;
+      sync = SyncStatus(done: _done, pending: sync.pending);
+      if (!_background) {
+        _syncRetry?.cancel();
+        _syncRetry = Timer(const Duration(minutes: 1), runSync);
+      }
     } catch (e) {
       // Never leave a stale "up to date" behind.
       sync = SyncStatus(done: _done, error: [...errors, '$e'.replaceFirst('Exception: ', '')].join('\n'));
@@ -3021,6 +3052,7 @@ class AppState extends ChangeNotifier {
       for (final item in todo) {
         if (records.containsKey(item.id)) continue;
         try {
+          await _holdLease();
           final assetId = await api.upload(item);
           final rec = UploadRecord(id: item.id, assetId: assetId, uploadedAt: DateTime.now().millisecondsSinceEpoch);
           records[item.id] = rec;
@@ -3250,6 +3282,7 @@ class AppState extends ChangeNotifier {
           _status(todo.length - ++here);
         }
         for (final i in entry.value.where((i) => recs[i.id] == null)) {
+          await _holdLease();
           final rec = AlbumRecord(id: i.id, remoteId: await api.upload(i, rid), albumId: album.id);
           recs[i.id] = rec;
           await db.put(def.key, rec.id, rec.toJson());
@@ -3290,6 +3323,7 @@ class AppState extends ChangeNotifier {
         var stamp = _stamp(item);
         if (old != null && _fileAt(old, item, album.id, c.folder)) {
           // In place already, only edited (an .xmp sidecar): upload over it.
+          await _holdLease();
           final newId = await api.upload(item, old.fileName);
           final rec = FileRecord(id: item.id, fileId: newId, fileName: old.fileName, album: old.album, stamp: stamp);
           recs[item.id] = rec;
@@ -3310,6 +3344,7 @@ class AppState extends ChangeNotifier {
           for (var k = 2; clash(name); k++) {
             name = withSuffix(storePath(c.folder, album, item.name), '${clashTag(item.id)}_$k');
           }
+          await _holdLease();
           fileId = old == null ? await api.upload(item, name) : await api.move(old, name);
           // A move takes the copy that's there; if the sidecar changed since, the next sync uploads it over that.
           if (old != null) stamp = old.stamp;
@@ -3464,7 +3499,9 @@ class AppState extends ChangeNotifier {
         final fresh = entry.value.where((i) => recs[i.id] == null).toList();
         for (var b = 0; b < fresh.length; b += 50) {
           final batch = fresh.sublist(b, (b + 50).clamp(0, fresh.length));
+          await _holdLease();
           final uploads = [for (final i in batch) (token: await api.upload(i), name: i.name)];
+          await _holdLease(); // uploading the batch can take minutes
           final ids = await api.create(uploads, gid);
           for (var k = 0; k < batch.length && k < ids.length; k++) {
             final id = ids[k];
@@ -3611,3 +3648,8 @@ String _uuid() {
 }
 
 String newId() => _uuid();
+
+/// This copy's sync lease went to the other copy: stop quietly, the other one carries on.
+class _LeaseLost implements Exception {
+  const _LeaseLost();
+}
