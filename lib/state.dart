@@ -9,6 +9,7 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:winnow_native/winnow_native.dart';
 
 import 'gphotos.dart';
 import 'db.dart';
@@ -181,6 +182,7 @@ class AppState extends ChangeNotifier {
   /// Before each upload: still this copy's turn? A copy the phone froze in the background (its lease lapsed and the
   /// background upload took over) would otherwise go on with its old list and upload photos a second time.
   Future<void> _holdLease() async {
+    if (_cancelSync) throw const _LeaseLost(cancelled: true);
     if (!await db.lease('syncLease', _syncOwner, _leaseTtl)) throw const _LeaseLost();
   }
 
@@ -2919,6 +2921,39 @@ class AppState extends ChangeNotifier {
   void _status(int left) {
     sync = SyncStatus(running: true, label: _syncLabel, pending: left, done: _done);
     changed();
+    _showUpload(left);
+  }
+
+  /// Android: the upload notification is up, so Winnow keeps running (and uploading) off screen.
+  bool uploadingForeground = false;
+  DateTime _shownAt = DateTime(0);
+  bool _askedNotify = false;
+  bool _cancelSync = false;
+
+  /// Shows or updates the upload notification (at most once a second).
+  void _showUpload(int left) {
+    if (_background || !Platform.isAndroid || _cancelSync || (left == 0 && !uploadingForeground)) return;
+    final now = DateTime.now();
+    if (now.difference(_shownAt) < const Duration(seconds: 1)) return;
+    _shownAt = now;
+    if (!_askedNotify) {
+      _askedNotify = true;
+      WinnowNative.askNotifications();
+    }
+    final total = left + _done;
+    WinnowNative.uploadShow('Uploading to $_syncLabel', left == 0 ? 'Finishing…' : '$left to go', _done, total, cancelSync)
+        .then((ok) {
+      if (_syncing) {
+        uploadingForeground = ok;
+      } else if (ok) {
+        WinnowNative.uploadHide(); // the sync ended meanwhile
+      }
+    });
+  }
+
+  /// The notification's Cancel: stops before the next upload. The rest goes on the next sync.
+  void cancelSync() {
+    if (_syncing) _cancelSync = true;
   }
 
   /// Backs up kept photos to each integration that's on (Immich, B2, WebDAV, Google Photos), then frees up space if
@@ -2968,6 +3003,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     syncElsewhere = false;
+    _cancelSync = false;
     final renew = Timer.periodic(const Duration(minutes: 1), (_) => db.lease('syncLease', _syncOwner, _leaseTtl));
     _done = 0;
     final errors = <String>[];
@@ -3006,11 +3042,11 @@ class AppState extends ChangeNotifier {
         pending: waiting || errors.isNotEmpty ? await _pendingCount() : 0,
         error: errors.join('\n'),
       );
-    } on _LeaseLost {
-      // The background upload took over; this screen shows its progress meanwhile.
-      syncElsewhere = !_background;
-      sync = SyncStatus(done: _done, pending: sync.pending);
-      if (!_background) {
+    } on _LeaseLost catch (e) {
+      // Cancelled, or the background upload took over (this screen shows that meanwhile).
+      syncElsewhere = !_background && !e.cancelled;
+      sync = SyncStatus(done: _done, pending: e.cancelled ? await _pendingCount() : sync.pending);
+      if (!_background && !e.cancelled) {
         _syncRetry?.cancel();
         _syncRetry = Timer(const Duration(minutes: 1), runSync);
       }
@@ -3021,6 +3057,11 @@ class AppState extends ChangeNotifier {
       renew.cancel();
       await db.release('syncLease', _syncOwner);
       _syncing = false;
+      _cancelSync = false;
+      if (uploadingForeground) {
+        uploadingForeground = false;
+        WinnowNative.uploadHide();
+      }
       changed();
     }
   }
@@ -3651,5 +3692,8 @@ String newId() => _uuid();
 
 /// This copy's sync lease went to the other copy: stop quietly, the other one carries on.
 class _LeaseLost implements Exception {
-  const _LeaseLost();
+  const _LeaseLost({this.cancelled = false});
+
+  /// Stopped by the notification's Cancel, not by the other copy.
+  final bool cancelled;
 }

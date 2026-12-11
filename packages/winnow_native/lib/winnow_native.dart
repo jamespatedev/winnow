@@ -26,6 +26,40 @@ class WinnowNative {
   static Future<String?> googleToken(List<String> scopes, {bool interactive = false}) =>
       _channel.invokeMethod<String>('googleToken', {'scopes': scopes, 'interactive': interactive});
 
+  /// Android: shows or updates the upload notification, which keeps Winnow running while it uploads (a foreground
+  /// service). False if Android won't start it (only from the app on screen). [onCancel]: its Cancel button.
+  static Future<bool> uploadShow(String title, String text, int done, int total, void Function() onCancel) async {
+    if (!Platform.isAndroid) return false;
+    _onUploadCancel = onCancel;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'uploadCancelled') _onUploadCancel?.call();
+    });
+    try {
+      return await _channel.invokeMethod<bool>(
+              'uploadShow', {'title': title, 'text': text, 'done': done, 'total': total}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void Function()? _onUploadCancel;
+
+  static Future<void> uploadHide() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('uploadHide');
+    } catch (_) {}
+  }
+
+  /// Android 13+: asks to show notifications (the upload progress), if not allowed yet.
+  static Future<void> askNotifications() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('askNotifications');
+    } catch (_) {}
+  }
+
   /// Opens another app by package name. False when it isn't installed.
   static Future<bool> openApp(String package) async =>
       Platform.isAndroid && (await _channel.invokeMethod<bool>('openApp', {'package': package}) ?? false);

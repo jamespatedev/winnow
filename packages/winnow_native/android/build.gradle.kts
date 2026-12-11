@@ -58,4 +58,6 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     // Lossless rotation: writes just the EXIF orientation of JPEG, PNG and WebP.
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // The upload notification (NotificationCompat, ServiceCompat).
+    implementation("androidx.core:core:1.17.0")
 }

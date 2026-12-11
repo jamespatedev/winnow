@@ -42,7 +42,14 @@ class WinnowNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activ
         channel.setMethodCallHandler(this)
     }
 
-    override fun onDetachedFromEngine(b: FlutterPlugin.FlutterPluginBinding) = channel.setMethodCallHandler(null)
+    override fun onDetachedFromEngine(b: FlutterPlugin.FlutterPluginBinding) {
+        // This engine's upload can't go on without it.
+        if (uploading) UploadService.hide(context)
+        channel.setMethodCallHandler(null)
+    }
+
+    /** This engine started the upload notification (the app's, not the background task's). */
+    private var uploading = false
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -58,6 +65,30 @@ class WinnowNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activ
                 result.success(null)
             }
             "googleToken" -> googleToken(call, result)
+            "uploadShow" -> {
+                UploadService.onCancel = { main.post { channel.invokeMethod("uploadCancelled", null) } }
+                val ok = UploadService.show(
+                    context, call.argument<String>("title")!!, call.argument<String>("text")!!,
+                    call.argument<Int>("done")!!, call.argument<Int>("total")!!,
+                )
+                uploading = ok
+                result.success(ok)
+            }
+            "uploadHide" -> {
+                uploading = false
+                UploadService.hide(context)
+                result.success(null)
+            }
+            "askNotifications" -> {
+                val activity = binding?.activity
+                if (Build.VERSION.SDK_INT >= 33 && activity != null &&
+                    activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+                }
+                result.success(null)
+            }
             "openUrl" -> {
                 val i = Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url")!!))
                 val activity = binding?.activity
@@ -322,6 +353,7 @@ class WinnowNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activ
     companion object {
         private const val REQUEST = 7311
         private const val WRITE = 7312
+        private const val NOTIFY = 7313
         private const val BATCH = 500
     }
 }
