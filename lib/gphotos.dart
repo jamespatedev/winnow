@@ -204,6 +204,42 @@ class GPhotosApi {
     }
   }
 
+  /// Every album Winnow made (the only ones Google lets it see).
+  Future<List<({String id, String title})>> albums() async {
+    final out = <({String id, String title})>[];
+    String? page;
+    do {
+      final r = await _call('GET', '/albums?pageSize=50${page == null ? '' : '&pageToken=$page'}');
+      for (final a in (r['albums'] as List? ?? []).cast<Map>()) {
+        out.add((id: a['id'] as String, title: (a['title'] as String?) ?? ''));
+      }
+      page = r['nextPageToken'] as String?;
+    } while (page != null);
+    return out;
+  }
+
+  /// The ids of the photos in album [albumId].
+  Future<List<String>> albumItems(String albumId) async {
+    final out = <String>[];
+    String? page;
+    do {
+      final r = await _call('POST', '/mediaItems:search', {'albumId': albumId, 'pageSize': 100, 'pageToken': ?page});
+      for (final m in (r['mediaItems'] as List? ?? []).cast<Map>()) {
+        out.add(m['id'] as String);
+      }
+      page = r['nextPageToken'] as String?;
+    } while (page != null);
+    return out;
+  }
+
+  /// Makes a new album titled [title]; returns its id.
+  Future<String> newAlbum(String title) async => (await _call('POST', '/albums', {
+        'album': {'title': title},
+      }))['id'] as String;
+
+  Future<void> retitle(String albumId, String title) =>
+      _call('PATCH', '/albums/$albumId?updateMask=title', {'title': title});
+
   Future<bool> exists(String mediaItemId) async {
     try {
       await _call('GET', '/mediaItems/$mediaItemId');

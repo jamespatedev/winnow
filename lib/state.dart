@@ -304,6 +304,7 @@ class AppState extends ChangeNotifier {
     immich = ImmichConfig.fromJson((m['immich'] as Map?)?.cast<String, Object?>());
     stores = {for (final d in storeDefs) d.key: StoreConfig.fromJson((m[d.key] as Map?)?.cast<String, Object?>())};
     google = GPhotosConfig.fromJson((m['google'] as Map?)?.cast<String, Object?>());
+    googleRepairNote = (m['gphotosRepairNote'] as String?) ?? '';
     syncSkip = {
       for (final e in ((m['syncSkip'] as Map?) ?? {}).entries) '${e.key}': (e.value as List).cast<String>().toSet(),
     };
@@ -3344,19 +3345,89 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// What the one-time duplicate repair did, for the Google Photos page ('' if nothing to report).
+  String googleRepairNote = '';
+
+  Future<void> clearGoogleRepairNote() async {
+    googleRepairNote = '';
+    await _set('gphotosRepairNote', '');
+  }
+
+  /// Once: undoes duplicates left by two syncs at once (before 0.75.2): every photo Winnow tracks goes into the album
+  /// it tracks for it; copies it doesn't track go to a "Winnow duplicates" album to delete; emptied albums are renamed
+  /// "Empty, delete: …". Google doesn't let Winnow delete anything, so the user finishes in Google Photos. Adds come
+  /// before removes, so an interrupted repair leaves nothing outside an album, and it runs again until it finishes.
+  Future<void> _repairGoogle(GPhotosApi api, Map<String, GRecord> recs) async {
+    if (recs.isEmpty || await db.getMeta<bool>('gphotosRepaired') == true) return;
+    final byId = {for (final a in albums) a.id: a};
+    // Where each tracked photo belongs.
+    final want = <String, String>{};
+    for (final r in recs.values) {
+      final gid = byId[r.albumId]?.googleAlbumId;
+      if (gid != null) want[r.mediaItemId] = gid;
+    }
+    final tracked = {for (final a in albums) if (a.googleAlbumId != null) a.googleAlbumId!};
+    const dupTitle = 'Winnow duplicates';
+    final all = await api.albums();
+    final has = <String, Set<String>>{};
+    for (final g in all) {
+      has[g.id] = (await api.albumItems(g.id)).toSet();
+    }
+    var dup = all.where((g) => g.title == dupTitle).firstOrNull?.id;
+    final strays = <String>{for (final items in has.values) ...items.where((m) => !want.containsKey(m))};
+    // Adds first.
+    final missing = <String, List<String>>{};
+    want.forEach((m, gid) {
+      if (has.containsKey(gid) && !has[gid]!.contains(m)) missing.putIfAbsent(gid, () => []).add(m);
+    });
+    for (final e in missing.entries) {
+      await api.add(e.key, e.value);
+    }
+    final strayList = strays.where((m) => dup == null || !has[dup]!.contains(m)).toList();
+    if (strayList.isNotEmpty) {
+      dup ??= await api.newAlbum(dupTitle);
+      await api.add(dup, strayList);
+    }
+    // Then out of the albums they don't belong in.
+    var emptied = 0;
+    for (final g in all) {
+      if (g.id == dup) continue;
+      final out = [for (final m in has[g.id]!) if (want[m] != g.id) m];
+      if (out.isNotEmpty) await api.remove(g.id, out);
+      if (!tracked.contains(g.id) && has[g.id]!.length == out.length && !g.title.startsWith('Empty, delete: ')) {
+        await api.retitle(g.id, 'Empty, delete: ${g.title}');
+        emptied++;
+      }
+    }
+    await db.setMeta('gphotosRepaired', true);
+    if (strays.isNotEmpty || emptied > 0) {
+      googleRepairNote = [
+        if (strays.isNotEmpty)
+          '${strays.length} extra ${strays.length == 1 ? 'copy' : 'copies'} moved to "$dupTitle": open it in Google '
+              'Photos, select all, delete, then delete the album.',
+        if (emptied > 0)
+          '$emptied duplicate ${emptied == 1 ? 'album is' : 'albums are'} now empty and named "Empty, delete: …": '
+              'delete ${emptied == 1 ? 'it' : 'them'} in Google Photos.',
+      ].join(' ');
+      await _set('gphotosRepairNote', googleRepairNote);
+    }
+  }
+
   /// Uploads kept photos to Google Photos into albums Winnow makes there (same names); photos refiled in Winnow move
   /// between those albums.
   Future<void> _syncGoogle() async {
     final recs = await _gRecords();
     final todo = _pendingGoogle(recs);
     final renamed = _renamedFor('google', (a) => a.googleAlbumId);
-    if (todo.isEmpty && renamed.isEmpty && !_notesFor('google').keys.any(recs.containsKey)) return;
+    final repaired = recs.isEmpty || await db.getMeta<bool>('gphotosRepaired') == true;
+    if (todo.isEmpty && renamed.isEmpty && repaired && !_notesFor('google').keys.any(recs.containsKey)) return;
     final api = await GPhotosApi.connect();
     if (api == null) {
       if (_background) return;
       throw Exception('sign in again (Settings > Google Photos)');
     }
     try {
+      await _repairGoogle(api, recs);
       for (final a in renamed) {
         await api.ensureAlbum(a);
         await _markSynced(a, 'google');

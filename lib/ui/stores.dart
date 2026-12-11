@@ -423,6 +423,21 @@ class _GoogleScreenState extends State<GoogleScreen> {
         ),
       _muted('Kept photos upload in original quality into albums Winnow makes in Google Photos, named like Winnow\'s. '
           'Moving a photo or renaming an album updates them. Uploads count against your Google storage.'),
+      if (s.googleRepairNote.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(border: Border.all(color: C.accent), borderRadius: BorderRadius.circular(12)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Duplicates sorted out', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(s.googleRepairNote, style: const TextStyle(color: C.muted)),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: s.clearGoogleRepairNote, child: const Text('Done')),
+            ),
+          ]),
+        ),
       _muted('Google only lets Winnow see and change what it uploaded itself: it can\'t add to albums you made in Google '
           'Photos, and nothing can be deleted from Google through Winnow.'),
       const SizedBox(height: 6),
