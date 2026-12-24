@@ -502,6 +502,63 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  /// Rebuilds kept photos from Immich (for a new phone whose backup had no file names, or none): each photo in an
+  /// album Winnow knows there is matched to this phone's by file name (and time taken when several
+  /// share it), and marked kept in that album, recorded as already uploaded. Photos already decided here are left.
+  /// Trashed ones aren't anywhere to recover from.
+  Future<({int kept, int seen})> recoverFromImmich({void Function(String)? onStatus}) async {
+    if (sync.running) throw Exception('Wait for the upload to finish first');
+    if (!_immichOn) throw Exception('Set up Immich first');
+    final mine = [for (final i in items) if (i.entity != null && !decided.containsKey(i.id)) i];
+    final byName = <String, List<Item>>{};
+    for (final i in mine) {
+      (byName[i.name.toLowerCase()] ??= []).add(i);
+    }
+    final used = <String>{};
+    Item? match(String name, int taken) {
+      final c = [for (final i in byName[name.toLowerCase()] ?? const <Item>[]) if (!used.contains(i.id)) i];
+      if (c.length <= 1) return c.firstOrNull;
+      for (final within in [2000, 36 * 3600 * 1000]) {
+        final near = [for (final i in c) if ((i.taken - taken).abs() <= within) i];
+        if (near.length == 1) return near.first;
+      }
+      return null;
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final decisions = <String, Object?>{}, uploads = <String, Object?>{};
+    var seen = 0;
+    void take(Item i, Album a) {
+      used.add(i.id);
+      decisions[i.id] =
+          DecisionRecord(id: i.id, decision: Decision.keep, decidedAt: now, albumId: a.id, name: i.name, taken: i.taken).toJson();
+    }
+
+    final api = ImmichApi(immich);
+    for (final a in albums.where((a) => a.immichAlbumId != null)) {
+      onStatus?.call('Immich: ${albumTitle(a)}…');
+      int? next = 1;
+      while (next != null) {
+        final res = await api.call('POST', '/search/metadata', {'page': next, 'size': 1000, 'albumIds': [a.immichAlbumId]}) as Map;
+        final page = res['assets'] as Map;
+        for (final j in (page['items'] as List).cast<Map>()) {
+          seen++;
+          final when = DateTime.tryParse('${j['fileCreatedAt']}')?.millisecondsSinceEpoch ?? 0;
+          final i = match('${j['originalFileName']}', when);
+          if (i == null) continue;
+          take(i, a);
+          uploads[i.id] = UploadRecord(id: i.id, assetId: j['id'] as String, uploadedAt: now, syncedAlbumId: a.id).toJson();
+        }
+        next = int.tryParse('${page['nextPage']}');
+      }
+    }
+    await db.putAll('decisions', decisions);
+    await db.putAll('uploads', uploads);
+    queue = [];
+    await reload();
+    return (kept: decisions.length, seen: seen);
+  }
+
   /// How many decisions [_refind] last matched to this phone's photos (shown once).
   int refound = 0;
 

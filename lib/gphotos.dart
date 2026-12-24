@@ -248,13 +248,17 @@ class GPhotosApi {
   }
 
   /// The ids of the photos in album [albumId].
-  Future<List<String>> albumItems(String albumId) async {
-    final out = <String>[];
+  Future<List<String>> albumItems(String albumId) async => [for (final m in await albumMedia(albumId)) m.id];
+
+  /// The photos in album [albumId]: id, file name and when taken (epoch ms; 0 when unknown).
+  Future<List<({String id, String name, int taken})>> albumMedia(String albumId) async {
+    final out = <({String id, String name, int taken})>[];
     String? page;
     do {
       final r = await _call('POST', '/mediaItems:search', {'albumId': albumId, 'pageSize': 100, 'pageToken': ?page});
       for (final m in (r['mediaItems'] as List? ?? []).cast<Map>()) {
-        out.add(m['id'] as String);
+        final when = DateTime.tryParse('${(m['mediaMetadata'] as Map?)?['creationTime']}');
+        out.add((id: m['id'] as String, name: '${m['filename'] ?? ''}', taken: when?.millisecondsSinceEpoch ?? 0));
       }
       page = r['nextPageToken'] as String?;
     } while (page != null);

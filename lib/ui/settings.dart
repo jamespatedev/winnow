@@ -148,6 +148,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) toast(context, 'Moved $n photos into year albums');
   }
 
+  bool _recovering = false;
+
+  Future<void> _recover() async {
+    setState(() {
+      _recovering = true;
+      _backupMsg = 'Reading Immich…';
+    });
+    try {
+      final r = await s.recoverFromImmich(onStatus: (m) {
+        if (mounted) setState(() => _backupMsg = m);
+      });
+      if (mounted) setState(() => _backupMsg = 'Marked ${r.kept} photos kept, from ${r.seen} in Immich albums.');
+    } catch (e) {
+      if (mounted) setState(() => _backupMsg = 'Recover failed: ${'$e'.replaceFirst('Exception: ', '')}');
+    } finally {
+      if (mounted) setState(() => _recovering = false);
+    }
+  }
+
   Future<void> _import() async {
     try {
       final picked = await FilePicker.pickFile();
@@ -446,6 +465,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(child: Btn('Import data', onTap: _import)),
             ]),
             if (_backupMsg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_backupMsg, style: const TextStyle(color: C.muted))),
+            if (!media.useFolders && s.immich.enabled && s.immich.ready) ...[
+              _h3('New phone'),
+              _p('Marks photos on this phone as kept, in their album, when they\'re in an Immich album Winnow knows '
+                  '(matched by file name, and time taken when names repeat), and as already uploaded. Photos you already '
+                  'reviewed here are left alone. Photos you trashed can\'t be recovered: they aren\'t in Immich.'),
+              Btn(_recovering ? 'Recovering…' : 'Recover from Immich', onTap: _recovering ? null : _recover),
+            ],
             // Desktop: the license (trial, buy, key) instead of the phone's supporter purchase.
             if (desktopFeatures != null) ...[
               _h2('support', 'License'),
