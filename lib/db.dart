@@ -99,6 +99,22 @@ class Db {
     await batch.commit(noResult: true);
   }
 
+  /// Moves rows to new ids ([moves]: old id -> new id), fixing the 'id' inside each too. A row already at the new id
+  /// stays (it was made on this phone, so it's newer).
+  Future<void> rekey(String table, Map<String, String> moves) async {
+    await _ensure(table);
+    await _db.transaction((t) async {
+      for (final r in await t.query(table)) {
+        final to = moves[r['id']];
+        if (to == null) continue;
+        final j = jsonDecode(r['json'] as String);
+        if (j is Map && j.containsKey('id')) j['id'] = to;
+        await t.insert(table, {'id': to, 'json': jsonEncode(j)}, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await t.delete(table, where: 'id = ?', whereArgs: [r['id']]);
+      }
+    });
+  }
+
   Future<void> remove(String table, String id) => _db.delete(table, where: 'id = ?', whereArgs: [id]);
 
   Future<T?> getMeta<T>(String key) async {

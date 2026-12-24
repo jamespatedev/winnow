@@ -168,7 +168,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (ok != true) return;
       final n = await s.importAll(text);
       s.go(Screen.settings);
-      setState(() => _backupMsg = 'Imported ${n.decisions} decisions and ${n.albums} albums');
+      setState(() => _backupMsg = 'Imported ${n.decisions} decisions and ${n.albums} albums'
+          '${n.found == 0 ? '' : '; matched ${n.found} to this phone\'s photos by file name'}'
+          '${n.missing == 0 ? '' : '. ${n.missing} aren\'t on this phone, or the backup is from an older Winnow '
+              'without file names: update Winnow on the old phone and export again'}.');
     } catch (e) {
       setState(() => _backupMsg = 'Import failed: $e');
     }

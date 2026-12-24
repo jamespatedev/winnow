@@ -2,14 +2,14 @@ group = "net.jamespate.winnow_native"
 version = "1.0-SNAPSHOT"
 
 buildscript {
-    val kotlinVersion = "2.3.20"
+    val kotlinVersion = "2.5.0"
     repositories {
         google()
         mavenCentral()
     }
 
     dependencies {
-        classpath("com.android.tools.build:gradle:9.0.1")
+        classpath("com.android.tools.build:gradle:9.5.3")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
     }
 }
@@ -55,9 +55,9 @@ kotlin {
 
 dependencies {
     // Google Identity AuthorizationClient (Google Photos access tokens, no client secret on the phone).
-    implementation("com.google.android.gms:play-services-auth:21.3.0")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     // Lossless rotation: writes just the EXIF orientation of JPEG, PNG and WebP.
-    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     // The upload notification (NotificationCompat, ServiceCompat).
-    implementation("androidx.core:core:1.17.0")
+    implementation("androidx.core:core:1.18.0")
 }

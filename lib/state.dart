@@ -405,7 +405,8 @@ class AppState extends ChangeNotifier {
       loading = status;
       notifyListeners();
     });
-    final records = {for (final j in await db.all('decisions')) DecisionRecord.fromJson(j)};
+    var records = {for (final j in await db.all('decisions')) DecisionRecord.fromJson(j)};
+    if (await _refind(all, records)) records = {for (final j in await db.all('decisions')) DecisionRecord.fromJson(j)};
     _notes = {for (final j in await db.all('notes')) '${j['id']}': j};
     if (_scores.isEmpty) {
       for (final j in await db.all('bestshot')) {
@@ -437,6 +438,72 @@ class AppState extends ChangeNotifier {
     changed();
     _readContent();
   }
+
+  /// Tables keyed by photo id (decisions first): moved together when a photo's id changes.
+  List<String> get _photoTables =>
+      ['decisions', 'uploads', 'gphotos', for (final d in storeDefs) d.key, 'notes', 'bestshot', 'content', 'prints'];
+
+  /// Meta lists and maps keyed by photo id.
+  static const _photoMetaLists = ['imported', 'backedUp', 'freed'];
+
+  /// Ids are the phone's own: a new phone, or a backup restored onto one, gives every photo a new id. Decisions whose
+  /// photo isn't here are matched by file name and time taken (to the second; by name alone when only one photo has
+  /// it), and everything kept by id moves to the new one. Decisions without a name get this phone's name and time,
+  /// so a later backup can be matched. Returns whether anything moved.
+  Future<bool> _refind(List<Item> all, Set<DecisionRecord> records) async {
+    if (media.useFolders) return false;
+    final here = {for (final i in all) i.id: i};
+    final fill = <String, Object?>{};
+    for (final r in records) {
+      final i = here[r.id];
+      if (i != null && i.entity != null && (r.name != i.name || r.taken != i.taken)) {
+        fill[r.id] = r.withPrint(i.name, i.taken).toJson();
+      }
+    }
+    if (fill.isNotEmpty) await db.putAll('decisions', fill);
+    final lost = [for (final r in records) if (!here.containsKey(r.id) && r.name != null && r.decision != Decision.trash) r];
+    if (lost.isEmpty) return fill.isNotEmpty;
+    final decided = {for (final r in records) r.id};
+    final byPrint = <String, List<Item>>{};
+    final byName = <String, List<Item>>{};
+    for (final i in all) {
+      if (i.entity == null || decided.contains(i.id)) continue;
+      final n = i.name.toLowerCase();
+      (byPrint['$n|${i.taken ~/ 1000}'] ??= []).add(i);
+      (byName[n] ??= []).add(i);
+    }
+    final moves = <String, String>{};
+    final taken = <String>{};
+    for (final r in lost) {
+      final n = r.name!.toLowerCase();
+      final exact = r.taken == null ? null : byPrint['$n|${r.taken! ~/ 1000}'];
+      final pick = exact != null && exact.length == 1
+          ? exact.first
+          : (byName[n]?.length == 1 && lost.where((o) => o.name!.toLowerCase() == n).length == 1 ? byName[n]!.first : null);
+      if (pick == null || !taken.add(pick.id)) continue;
+      moves[r.id] = pick.id;
+    }
+    if (moves.isEmpty) return fill.isNotEmpty;
+    for (final t in _photoTables) {
+      await db.rekey(t, moves);
+    }
+    for (final k in _photoMetaLists) {
+      final l = await db.getMeta<List>(k);
+      if (l != null) await db.setMeta(k, [for (final id in l) moves['$id'] ?? '$id']);
+    }
+    imported = {for (final id in imported) moves[id] ?? id};
+    backedUp = {for (final id in backedUp) moves[id] ?? id};
+    final as = await db.getMeta<Map>('importedAs');
+    if (as != null) {
+      importedAs = as.map((k, v) => MapEntry(moves['$k'] ?? '$k', '$v'));
+      await db.setMeta('importedAs', importedAs);
+    }
+    refound = moves.length;
+    return true;
+  }
+
+  /// How many decisions [_refind] last matched to this phone's photos (shown once).
+  int refound = 0;
 
   Future<void> chooseStart(int from) async {
     cutoff = from;
@@ -2394,7 +2461,15 @@ class AppState extends ChangeNotifier {
       'app': 'winnow',
       'version': 1,
       'exportedAt': DateTime.now().millisecondsSinceEpoch,
-      'decisions': [for (final r in decided.values) r.toJson()],
+      // With each photo's name and time, so another phone can find it (its ids differ).
+      'decisions': [
+        for (final r in decided.values)
+          (byId[r.id]?.entity != null ? r.withPrint(byId[r.id]!.name, byId[r.id]!.taken) : r).toJson()
+      ],
+      // What each integration already has, so another phone doesn't upload it again.
+      'tables': {
+        for (final t in ['uploads', 'gphotos', for (final d in storeDefs) d.key]) t: await db.all(t),
+      },
       'albums': [for (final a in albums) a.toJson()],
       'notes': [for (final n in _notes.values) n],
       'meta': [for (final e in meta.entries) [e.key, e.value]],
@@ -2402,7 +2477,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Merges a backup in (same ids are overwritten). Photo ids are the phone's own, so they hold on the same phone.
-  Future<({int decisions, int albums})> importAll(String text) async {
+  Future<({int decisions, int albums, int found, int missing})> importAll(String text) async {
     final b = jsonDecode(text) as Map<String, Object?>;
     if (b['app'] != 'winnow' && b['app'] != 'kosmos') throw Exception('Not a Winnow backup');
     final ds = [for (final j in (b['decisions'] as List)) DecisionRecord.fromJson((j as Map).cast())];
@@ -2410,6 +2485,10 @@ class AppState extends ChangeNotifier {
     await db.putAll('decisions', {for (final r in ds) r.id: r.toJson()});
     await db.putAll('albums', {for (final a in as) a.id: a.toJson()});
     await db.putAll('notes', {for (final j in (b['notes'] as List? ?? [])) '${(j as Map)['id']}': j});
+    final tables = (b['tables'] as Map?) ?? const {};
+    for (final t in _photoTables.where(tables.containsKey)) {
+      await db.putAll(t, {for (final j in (tables[t] as List)) '${(j as Map)['id']}': j});
+    }
     for (final e in (b['meta'] as List? ?? [])) {
       final pair = e as List;
       if (pair[0] == 'immich') continue; // The web version's Immich settings: re-enter them here.
@@ -2417,8 +2496,10 @@ class AppState extends ChangeNotifier {
     }
     queue = [];
     undoStack.clear();
+    refound = 0;
     await init();
-    return (decisions: ds.length, albums: as.length);
+    final missing = ds.where((r) => r.decision != Decision.trash && decided.containsKey(r.id) && !byId.containsKey(r.id)).length;
+    return (decisions: ds.length, albums: as.length, found: refound, missing: missing);
   }
 
   // ---------------------------------------------------------------- Immich

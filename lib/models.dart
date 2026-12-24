@@ -222,7 +222,7 @@ String? mimeFor(String path) => switch (_ext(path)) {
 enum Decision { keep, pendingTrash, trash }
 
 class DecisionRecord {
-  DecisionRecord({required this.id, required this.decision, required this.decidedAt, this.albumId});
+  DecisionRecord({required this.id, required this.decision, required this.decidedAt, this.albumId, this.name, this.taken});
 
   final String id;
   final Decision decision;
@@ -230,6 +230,17 @@ class DecisionRecord {
 
   /// Album a kept photo was filed into.
   final String? albumId;
+
+  /// The photo's file name and when it was taken: a new phone (or a restored backup) gives every photo a new [id],
+  /// and these find it again.
+  final String? name;
+  final int? taken;
+
+  DecisionRecord withId(String id) =>
+      DecisionRecord(id: id, decision: decision, decidedAt: decidedAt, albumId: albumId, name: name, taken: taken);
+
+  DecisionRecord withPrint(String name, int taken) =>
+      DecisionRecord(id: id, decision: decision, decidedAt: decidedAt, albumId: albumId, name: name, taken: taken);
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -240,6 +251,8 @@ class DecisionRecord {
         },
         'decidedAt': decidedAt,
         if (albumId != null) 'albumId': albumId,
+        if (name != null) 'name': name,
+        if (taken != null) 'taken': taken,
       };
 
   static DecisionRecord fromJson(Map<String, Object?> j) => DecisionRecord(
@@ -251,6 +264,8 @@ class DecisionRecord {
         },
         decidedAt: (j['decidedAt'] as num?)?.toInt() ?? 0,
         albumId: j['albumId'] as String?,
+        name: j['name'] as String?,
+        taken: (j['taken'] as num?)?.toInt(),
       );
 }
 
