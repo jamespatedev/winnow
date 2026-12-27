@@ -27,9 +27,14 @@ class Db {
     }
   }
 
-  static Future<Db> open() async {
+  /// Opens Winnow's database; [at] is a file path to use instead (tests).
+  static Future<Db> open({String? at}) async {
     final String dir;
-    if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
+    if (at != null) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      dir = p.dirname(at);
+    } else if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
       // sqflite's own location on a computer is beside the program (or a build folder); use the app's data folder.
       if (!Platform.isMacOS) {
         sqfliteFfiInit();
@@ -40,7 +45,7 @@ class Db {
     } else {
       dir = await getDatabasesPath();
     }
-    final path = p.join(dir, 'winnow.db');
+    final path = at ?? p.join(dir, 'winnow.db');
     // v2: b2 (Backblaze B2 uploads). v3: webdav, gphotos.
     final db = await openDatabase(
       path,
@@ -71,10 +76,23 @@ class Db {
     _tables.add(table);
   }
 
+  /// Every row of [table]. Read a page at a time with a pause between, so a big table (tens of thousands of upload
+  /// records) doesn't freeze the screen while it's fetched and decoded.
   Future<List<Map<String, Object?>>> all(String table) async {
     await _ensure(table);
-    final rows = await _db.query(table);
-    return [for (final r in rows) jsonDecode(r['json'] as String) as Map<String, Object?>];
+    const page = 1000;
+    final out = <Map<String, Object?>>[];
+    var after = -1;
+    while (true) {
+      final rows = await _db.query(table,
+          columns: ['rowid AS r', 'json'], where: 'rowid > ?', whereArgs: [after], orderBy: 'rowid', limit: page);
+      for (final r in rows) {
+        out.add(jsonDecode(r['json'] as String) as Map<String, Object?>);
+      }
+      if (rows.length < page) return out;
+      after = rows.last['r'] as int;
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   Future<void> put(String table, String id, Object? value) async {

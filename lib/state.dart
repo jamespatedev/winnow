@@ -73,6 +73,10 @@ class AppState extends ChangeNotifier {
   Db? _db;
   Db get db => _db!;
 
+  /// Tests: use [d] without the rest of [init].
+  @visibleForTesting
+  void useDb(Db d) => _db = d;
+
   Screen screen = Screen.loading;
 
   /// The view the mode switch is on; settings and trash return to it.
@@ -2649,8 +2653,15 @@ class AppState extends ChangeNotifier {
   /// the id. Returns how many were new.
   Future<int> _adopt(Iterable<RemoteAlbum> found, String? Function(Album) idOf, void Function(Album, String) link) async {
     var added = 0;
+    final linked = {for (final a in albums) idOf(a)};
+    final sw = Stopwatch()..start();
     for (final r in found) {
-      if (r.name.trim().isEmpty || albums.any((a) => idOf(a) == r.id)) continue;
+      if (sw.elapsedMilliseconds >= 4) {
+        await Future<void>.delayed(Duration.zero);
+        sw.reset();
+      }
+      if (r.name.trim().isEmpty || linked.contains(r.id)) continue;
+      linked.add(r.id);
       final parsed = _fromTitle(null, r.name, r.start, r.end, null);
       final same = albums
           .where((a) =>
@@ -2948,9 +2959,8 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  List<Item> _pendingUploads(Map<String, UploadRecord> records) => _syncItems(immich.raw)
-      .where((i) => _keptFiled(i, immich.videos, 'immich') && records[i.id]?.syncedAlbumId != _dec(i.id)!.albumId)
-      .toList();
+  Future<List<Item>> _pendingUploads(Map<String, UploadRecord> records) => _scan(_syncItems(immich.raw),
+      (i) => _keptFiled(i, immich.videos, 'immich') && records[i.id]?.syncedAlbumId != _dec(i.id)!.albumId);
 
   bool get _immichOn => immich.enabled && immich.ready;
   List<StoreDef> get _storesOn => [for (final d in storeDefs) if (storeOn(d.key)) d];
@@ -2971,11 +2981,40 @@ class AppState extends ChangeNotifier {
 
   void _reschedule() => scheduleBackground(_bgWants);
 
-  Future<Map<String, FileRecord>> _files(String table) async =>
-      {for (final j in await db.all(table)) FileRecord.fromJson(j).id: FileRecord.fromJson(j)};
+  Future<Map<String, FileRecord>> _files(String table) async => _byId(await db.all(table), FileRecord.fromJson);
 
-  Future<Map<String, GRecord>> _gRecords() async =>
-      {for (final j in await db.all('gphotos')) GRecord.fromJson(j).id: GRecord.fromJson(j)};
+  Future<Map<String, GRecord>> _gRecords() async => _byId(await db.all('gphotos'), GRecord.fromJson);
+
+  /// The items of [xs] that pass [keep], pausing for the screen every few ms: a pass over a big library otherwise
+  /// freezes it (long enough to be killed on a slow phone).
+  static Future<List<T>> _scan<T>(Iterable<T> xs, bool Function(T) keep) async {
+    final out = <T>[];
+    final sw = Stopwatch()..start();
+    for (final x in xs) {
+      if (keep(x)) out.add(x);
+      if (sw.elapsedMilliseconds >= 4) {
+        await Future<void>.delayed(Duration.zero);
+        sw.reset();
+      }
+    }
+    return out;
+  }
+
+  /// Records by id from rows, pausing like [_scan].
+  static Future<Map<String, R>> _byId<R>(List<Map<String, Object?>> rows, R Function(Map<String, Object?>) from) async {
+    final out = <String, R>{};
+    final sw = Stopwatch()..start();
+    for (final j in rows) {
+      out['${j['id']}'] = from(j);
+      if (sw.elapsedMilliseconds >= 4) {
+        await Future<void>.delayed(Duration.zero);
+        sw.reset();
+      }
+    }
+    return out;
+  }
+
+  Future<Map<String, UploadRecord>> _uploadRecords() async => _byId(await db.all('uploads'), UploadRecord.fromJson);
 
   /// Albums each integration leaves out, by its key ('immich', 'google' or a store's): their photos stay off it.
   /// Albums made later sync by default.
@@ -3001,12 +3040,14 @@ class AppState extends ChangeNotifier {
   }
 
   /// Kept, filed photos a file store doesn't have at their current path yet, and sidecars edited since they went up.
-  List<Item> _pendingFiles(String key, Map<String, FileRecord> recs, String prefix, bool videos, bool raw) =>
-      _syncItems(raw, sidecars: true).where((i) {
-        if (!_keptFiled(i, videos, key)) return false;
-        final r = recs[i.id];
-        return r == null || !_fileAt(r, i, _dec(i.id)!.albumId!, prefix) || _sidecarEdited(i, r);
-      }).toList();
+  Future<List<Item>> _pendingFiles(String key, Map<String, FileRecord> recs, String prefix, bool videos, bool raw) {
+    final byAlbum = {for (final a in albums) a.id: a};
+    return _scan(_syncItems(raw, sidecars: true), (i) {
+      if (!_keptFiled(i, videos, key)) return false;
+      final r = recs[i.id];
+      return r == null || !_fileAt(r, i, byAlbum[_dec(i.id)!.albumId!], prefix) || _sidecarEdited(i, r);
+    });
+  }
 
   /// An .xmp sidecar's size and modification time ("size:mtime"), or null (not a sidecar, or gone).
   static String? _stamp(Item i) {
@@ -3027,27 +3068,26 @@ class AppState extends ChangeNotifier {
   }
 
   /// Whether [r] is already where [i] belongs (its album's folder, with or without the clash suffix).
-  bool _fileAt(FileRecord r, Item i, String albumId, String prefix) {
-    final album = albums.where((a) => a.id == albumId).firstOrNull;
+  bool _fileAt(FileRecord r, Item i, Album? album, String prefix) {
     if (album == null) return true;
     // Any name in the album's folder: the file may carry a clash suffix, or be one that was already there.
     return dirOf(r.fileName) == dirOf(storePath(prefix, album, i.name));
   }
 
-  List<Item> _pendingGoogle(Map<String, GRecord> recs) =>
-      _syncItems(google.raw).where((i) => _keptFiled(i, google.videos, 'google') && recs[i.id]?.albumId != _dec(i.id)!.albumId).toList();
+  Future<List<Item>> _pendingGoogle(Map<String, GRecord> recs) =>
+      _scan(_syncItems(google.raw), (i) => _keptFiled(i, google.videos, 'google') && recs[i.id]?.albumId != _dec(i.id)!.albumId);
 
   Future<int> _pendingCount() async {
     var n = 0;
     if (_immichOn) {
-      n += _pendingUploads({for (final j in await db.all('uploads')) UploadRecord.fromJson(j).id: UploadRecord.fromJson(j)}).length;
+      n += (await _pendingUploads(await _uploadRecords())).length;
     }
     for (final d in _storesOn) {
       n += d.isAlbums
-          ? _pendingAlbums(d.key, await _albumRecords(d.key), store(d.key).videos, store(d.key).raw).length
-          : _pendingFiles(d.key, await _files(d.key), store(d.key).folder, store(d.key).videos, store(d.key).raw).length;
+          ? (await _pendingAlbums(d.key, await _albumRecords(d.key), store(d.key).videos, store(d.key).raw)).length
+          : (await _pendingFiles(d.key, await _files(d.key), store(d.key).folder, store(d.key).videos, store(d.key).raw)).length;
     }
-    if (_googleOn) n += _pendingGoogle(await _gRecords()).length;
+    if (_googleOn) n += (await _pendingGoogle(await _gRecords())).length;
     return n;
   }
 
@@ -3221,8 +3261,8 @@ class AppState extends ChangeNotifier {
   Future<void> _syncImmich() async {
     final api = ImmichApi(immich);
     try {
-      final records = {for (final j in await db.all('uploads')) UploadRecord.fromJson(j).id: UploadRecord.fromJson(j)};
-      final todo = _pendingUploads(records);
+      final records = await _uploadRecords();
+      final todo = await _pendingUploads(records);
       var here = 0;
       _status(todo.length);
       // A file that won't upload doesn't hold up the rest; three in a row means the server or network is down.
@@ -3409,18 +3449,17 @@ class AppState extends ChangeNotifier {
 
   AlbumService _makeAlbums(StoreDef def) => def.albums!(store(def.key), (k, v) => saveStore(def.key, fields: {k: v}));
 
-  Future<Map<String, AlbumRecord>> _albumRecords(String table) async =>
-      {for (final j in await db.all(table)) AlbumRecord.fromJson(j).id: AlbumRecord.fromJson(j)};
+  Future<Map<String, AlbumRecord>> _albumRecords(String table) async => _byId(await db.all(table), AlbumRecord.fromJson);
 
-  List<Item> _pendingAlbums(String key, Map<String, AlbumRecord> recs, bool videos, bool raw) =>
-      _syncItems(raw).where((i) => _keptFiled(i, videos, key) && recs[i.id]?.albumId != _dec(i.id)!.albumId).toList();
+  Future<List<Item>> _pendingAlbums(String key, Map<String, AlbumRecord> recs, bool videos, bool raw) =>
+      _scan(_syncItems(raw), (i) => _keptFiled(i, videos, key) && recs[i.id]?.albumId != _dec(i.id)!.albumId);
 
   /// Uploads kept photos to an album service (PhotoPrism, Synology Photos) into albums of the same names; photos
   /// refiled in Winnow move between those albums, renamed albums are renamed there.
   Future<void> _syncAlbums(StoreDef def) async {
     final c = store(def.key);
     final recs = await _albumRecords(def.key);
-    final todo = _pendingAlbums(def.key, recs, c.videos, c.raw);
+    final todo = await _pendingAlbums(def.key, recs, c.videos, c.raw);
     final renamed = _renamedFor(def.key, (a) => a.remoteIds[def.key]);
     if (todo.isEmpty && renamed.isEmpty) return;
     final api = _makeAlbums(def);
@@ -3482,7 +3521,7 @@ class AppState extends ChangeNotifier {
     final table = def.key;
     try {
       final recs = await _files(table);
-      final todo = _pendingFiles(def.key, recs, c.folder, c.videos, c.raw);
+      final todo = await _pendingFiles(def.key, recs, c.folder, c.videos, c.raw);
       if (todo.isEmpty) return;
       await api.authorize();
       final taken = {for (final r in recs.values) r.fileName: r.id};
@@ -3500,7 +3539,7 @@ class AppState extends ChangeNotifier {
         final old = recs[item.id];
         String fileId;
         var stamp = _stamp(item);
-        if (old != null && _fileAt(old, item, album.id, c.folder)) {
+        if (old != null && _fileAt(old, item, album, c.folder)) {
           // In place already, only edited (an .xmp sidecar): upload over it.
           await _holdLease();
           final newId = await api.upload(item, old.fileName);
@@ -3631,7 +3670,7 @@ class AppState extends ChangeNotifier {
   /// between those albums.
   Future<void> _syncGoogle() async {
     final recs = await _gRecords();
-    final todo = _pendingGoogle(recs);
+    final todo = await _pendingGoogle(recs);
     final renamed = _renamedFor('google', (a) => a.googleAlbumId);
     final repaired = recs.isEmpty || await db.getMeta<bool>('gphotosRepaired') == true;
     if (todo.isEmpty && renamed.isEmpty && repaired && !_notesFor('google').keys.any(recs.containsKey)) return;
@@ -3714,7 +3753,8 @@ class AppState extends ChangeNotifier {
     final now = DateTime.now().millisecondsSinceEpoch;
     final before = freeUp == '30d' ? now - 30 * day : now;
     final freed = ((await db.getMeta<List>('freed')) ?? []).cast<String>().toSet();
-    final ups = {for (final j in await db.all('uploads')) UploadRecord.fromJson(j).id: UploadRecord.fromJson(j)};
+    final ups = await _uploadRecords();
+    final byAlbum = {for (final a in albums) a.id: a};
     final files = {for (final d in _storesOn) if (!d.isAlbums) d.key: await _files(d.key)};
     final remote = {for (final d in _storesOn) if (d.isAlbums) d.key: await _albumRecords(d.key)};
     final gs = await _gRecords();
@@ -3740,7 +3780,7 @@ class AppState extends ChangeNotifier {
           if (remote[d.key]![x.id]?.albumId != album) return false;
         } else {
           final r = files[d.key]![x.id];
-          if (r == null || !_fileAt(r, x, album, store(d.key).folder)) return false;
+          if (r == null || !_fileAt(r, x, byAlbum[album], store(d.key).folder)) return false;
         }
         somewhere = true;
       }
@@ -3751,11 +3791,13 @@ class AppState extends ChangeNotifier {
       return somewhere;
     }
 
-    final candidates = items.where((i) {
+    final candidates = (await _scan(items, (i) {
       if (!_keptFiled(i, true) || freed.contains(i.id) || i.taken >= before) return false;
       final album = decided[i.id]!.albumId!;
       return group(i).every((x) => held(x, album));
-    }).take(300).toList();
+    }))
+        .take(300)
+        .toList();
     if (candidates.isEmpty) return;
     final safe = <Item>[];
     final immichApi = _immichOn ? ImmichApi(immich) : null;
