@@ -187,6 +187,7 @@ class AppState extends ChangeNotifier {
   /// background upload took over) would otherwise go on with its old list and upload photos a second time.
   Future<void> _holdLease() async {
     if (_cancelSync) throw const _LeaseLost(cancelled: true);
+    if (_background && await _appOnScreen()) throw const _LeaseLost(cancelled: true); // the app takes over
     if (!await db.lease('syncLease', _syncOwner, _leaseTtl)) throw const _LeaseLost();
   }
 
@@ -258,6 +259,7 @@ class AppState extends ChangeNotifier {
       }
       screen = cutoff == null ? Screen.start : mode;
       changed();
+      onScreen(true);
       _checkUpdate();
       _watchCards();
       support.start(() {
@@ -345,12 +347,34 @@ class AppState extends ChangeNotifier {
     final m = await db.allMeta();
     _loadSettings(m);
     if (!anyIntegration) return;
+    // Winnow is open: it syncs by itself, and this would run on the same main thread as its screen (freezing it while
+    // it loads the library).
+    final seen = (m['onScreen'] as num?)?.toInt() ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - seen < _onScreenFresh.inMilliseconds) return;
     _background = true;
     albums = [for (final j in await db.all('albums')) Album.fromJson(j)];
     _catchAll(m);
     await reload();
+    if (await _appOnScreen()) return; // opened meanwhile
     await runSync();
   }
+
+  static const _onScreenFresh = Duration(seconds: 90);
+  Timer? _onScreenBeat;
+
+  /// Winnow is on screen (or not): recorded every 30 s while it is, so the background upload stands down.
+  Future<void> onScreen(bool on) async {
+    if (!Platform.isAndroid || _db == null) return;
+    _onScreenBeat?.cancel();
+    _onScreenBeat = null;
+    if (on) _onScreenBeat = Timer.periodic(const Duration(seconds: 30), (_) => _beat());
+    await (on ? _beat() : db.setMeta('onScreen', 0));
+  }
+
+  Future<bool> _appOnScreen() async =>
+      DateTime.now().millisecondsSinceEpoch - ((await db.getMeta<num>('onScreen'))?.toInt() ?? 0) < _onScreenFresh.inMilliseconds;
+
+  Future<void> _beat() => db.setMeta('onScreen', DateTime.now().millisecondsSinceEpoch);
 
   /// On a computer: the folders being reviewed (searched with their subfolders).
   List<String> folders = [];
@@ -440,7 +464,8 @@ class AppState extends ChangeNotifier {
     queue = newestFirst && kept.isNotEmpty ? [...fresh, ...kept] : [...kept, ...fresh];
     await _importSidecars();
     changed();
-    _readContent();
+    // Not in the background upload: it shares the main thread with the app, and reading content is the app's job.
+    if (!_background) _readContent();
   }
 
   /// Tables keyed by photo id (decisions first): moved together when a photo's id changes.

@@ -174,8 +174,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // With the upload notification up Winnow keeps running; otherwise the background task finishes the upload.
-    if (state == AppLifecycleState.paused && s.sync.running && !s.uploadingForeground) uploadInBackground();
+    if (state == AppLifecycleState.paused) {
+      // Off screen: the background upload may run again (first, so the hand-off below isn't turned away).
+      s.onScreen(false).then((_) {
+        if (s.sync.running && !s.uploadingForeground) uploadInBackground();
+      });
+    }
     if (state != AppLifecycleState.resumed) return;
+    s.onScreen(true);
     if (s.screen == Screen.access) {
       s.init();
     } else if (s.screen == Screen.cull || s.screen == Screen.grid || s.screen == Screen.explore) {
