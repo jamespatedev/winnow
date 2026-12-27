@@ -248,6 +248,7 @@ class AppState extends ChangeNotifier {
       albums = [for (final j in await db.all('albums')) Album.fromJson(j)];
       _catchAll(m);
       await reload();
+      await _datedUse();
       mode = switch (m['mode']) { 'grid' => Screen.grid, 'explore' => Screen.explore, _ => Screen.cull };
       exploreView = (m['exploreView'] as String?) ?? 'all';
       immichAlbumNames = ((m['immichAlbumNames'] as Map?) ?? {}).cast<String, String>();
@@ -585,7 +586,29 @@ class AppState extends ChangeNotifier {
     await db.putAll('uploads', uploads);
     queue = [];
     await reload();
+    await _datedUse();
     return (kept: decisions.length, seen: seen);
+  }
+
+  /// Albums with photos but no recorded use (filed by Recover from Immich, or another phone's decisions): last used
+  /// as of their newest photo, so they sort among the rest instead of last.
+  Future<void> _datedUse() async {
+    final newest = <String, int>{};
+    for (final r in decided.values) {
+      final i = byId[r.id];
+      if (r.decision != Decision.keep || r.albumId == null || i == null) continue;
+      if (i.taken > (newest[r.albumId!] ?? 0)) newest[r.albumId!] = i.taken;
+    }
+    final fixed = <String, Object?>{};
+    for (final a in albums) {
+      final t = newest[a.id];
+      if (a.lastUsedAt != 0 || a.monthly || t == null) continue;
+      a.lastUsedAt = t;
+      fixed[a.id] = a.toJson();
+    }
+    if (fixed.isEmpty) return;
+    await db.putAll('albums', fixed);
+    changed();
   }
 
   /// How many decisions [_refind] last matched to this phone's photos (shown once).
@@ -1384,7 +1407,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Found in an integration and never used: offered when its dates match the photo's, or in search.
-  bool _dormant(Album a) => a.pulled && a.lastUsedAt == 0;
+  bool _dormant(Album a) => a.pulled && a.lastUsedAt == 0 && (albumCounts[a.id] ?? 0) == 0;
 
   bool _near(Album a, int t) => (_albumTimes[a.id] ?? const []).any((x) => (x - t).abs() <= near);
 
