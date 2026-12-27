@@ -27,9 +27,22 @@ class UploadService : Service() {
             stop()
             return START_NOT_STICKY
         }
+        if (!starting && !running) { // hidden before it got here
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, ID, build(this), type)
-        running = true
+        try {
+            ServiceCompat.startForeground(this, ID, build(this), type)
+            running = true
+        } catch (e: Exception) {
+            // Winnow left the screen before this ran (ForegroundServiceStartNotAllowedException) or the type isn't
+            // allowed: no notification; the upload goes on as before, and the background task picks up if it stops.
+            running = false
+            stopSelf()
+        } finally {
+            starting = false
+        }
         return START_NOT_STICKY
     }
 
@@ -53,6 +66,7 @@ class UploadService : Service() {
         private const val ACTION_CANCEL = "net.jamespate.winnow_native.CANCEL_UPLOAD"
 
         @Volatile var running = false
+        @Volatile private var starting = false
         var onCancel: (() -> Unit)? = null
         private var title = "Uploading"
         private var text = ""
@@ -69,18 +83,24 @@ class UploadService : Service() {
                 context.getSystemService(NotificationManager::class.java).notify(ID, build(context))
                 return true
             }
+            if (starting) return true
+            // startService, not startForegroundService: Winnow is on screen when it asks, so a plain start is allowed,
+            // and it has no deadline. startForegroundService kills the app if startForeground doesn't follow within
+            // seconds, and the main thread (which Dart shares) can be busy that long during a big sync.
             return try {
-                val i = Intent(context, UploadService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
+                starting = true
+                context.startService(Intent(context, UploadService::class.java))
                 true
             } catch (e: Exception) {
-                false // ForegroundServiceStartNotAllowedException: started from the background
+                starting = false
+                false // IllegalStateException: Winnow isn't on screen
             }
         }
 
         fun hide(context: Context) {
-            if (!running) return
+            if (!running && !starting) return
             running = false
+            starting = false
             context.stopService(Intent(context, UploadService::class.java))
         }
 

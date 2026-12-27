@@ -42,7 +42,7 @@ class GPhotosConfig {
     this.wifiOnly = true,
     this.videos = true,
     this.raw = false,
-    this.background = 'off',
+    this.background = 'charging',
     this.backupOffSeen = false,
   });
 
@@ -98,7 +98,7 @@ class GPhotosConfig {
           wifiOnly: j['wifiOnly'] != false,
           videos: j['videos'] != false,
           raw: j['raw'] == true,
-          background: (j['background'] as String?) ?? 'off',
+          background: (j['background'] as String?) ?? 'charging',
           backupOffSeen: j['backupOffSeen'] == true,
         );
 }

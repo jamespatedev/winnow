@@ -34,10 +34,10 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: github.repository != 'jamespatedev/winnow-desktop'
         with:
-          flutter-version: 3.50.2
+          flutter-version: 3.50.3
           channel: stable
           cache: true
 
@@ -47,7 +47,7 @@ jobs:
         run: |
           if [[ "$GITHUB_REPOSITORY" == jamespatedev/winnow-desktop ]]; then
             w=/mnt/apps/appdata/github-runner
-            echo "F=docker run --rm -v $GITHUB_WORKSPACE:$GITHUB_WORKSPACE -v $RUNNER_TEMP:$RUNNER_TEMP -v $w/pub-cache:/root/.pub-cache -v $w/gradle:/root/.gradle -w $GITHUB_WORKSPACE -e WINNOW_KEYSTORE_FILE -e WINNOW_KEYSTORE_PASSWORD -e WINNOW_KEY_ALIAS ghcr.io/jamespatedev/flutter-android:3.50.2@sha256:f80160238e0291d43b95f185f6302c99518904a52ec2beb7e7110ee60f9f89d2 flutter" >> "$GITHUB_ENV"
+            echo "F=docker run --rm -v $GITHUB_WORKSPACE:$GITHUB_WORKSPACE -v $RUNNER_TEMP:$RUNNER_TEMP -v $w/pub-cache:/root/.pub-cache -v $w/gradle:/root/.gradle -w $GITHUB_WORKSPACE -e WINNOW_KEYSTORE_FILE -e WINNOW_KEYSTORE_PASSWORD -e WINNOW_KEY_ALIAS ghcr.io/jamespatedev/flutter-android:3.50.3@sha256:da2f728217d03900f8882f507aa5fec39d21436d49d0c00b7506447b1c3364ab flutter" >> "$GITHUB_ENV"
           else
             echo "F=flutter" >> "$GITHUB_ENV"
           fi
@@ -106,7 +106,7 @@ jobs:
             --dart-define ONEDRIVE_CLIENT_ID="${{ vars.ONEDRIVE_CLIENT_ID }}" --dart-define DROPBOX_APP_KEY="${{ vars.DROPBOX_APP_KEY }}"
           mv build/app/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/winnow-$WINNOW_VERSION_NAME.aab"
 
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         if: github.ref_type == 'tag'
         with:
           files: |

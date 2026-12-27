@@ -2965,7 +2965,7 @@ class AppState extends ChangeNotifier {
   List<({String bg, bool wifi})> get _bgWants => [
         if (_immichOn && immich.background != 'off') (bg: immich.background, wifi: immich.wifiOnly),
         for (final d in _storesOn)
-          if (store(d.key).background != 'off') (bg: store(d.key).background, wifi: store(d.key).wifiOnly),
+          if (!d.library && store(d.key).background != 'off') (bg: store(d.key).background, wifi: store(d.key).wifiOnly),
         if (_googleOn && google.background != 'off') (bg: google.background, wifi: google.wifiOnly),
       ];
 

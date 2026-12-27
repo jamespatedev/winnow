@@ -127,7 +127,7 @@ class StoreConfig {
     this.wifiOnly = false,
     this.videos = true,
     this.raw = true,
-    this.background = 'off',
+    this.background = 'charging',
     this.pullAlbums = true,
   });
 
@@ -195,7 +195,7 @@ class StoreConfig {
           wifiOnly: j['wifiOnly'] == true,
           videos: j['videos'] != false,
           raw: j['raw'] != false,
-          background: (j['background'] as String?) ?? 'off',
+          background: (j['background'] as String?) ?? 'charging',
           pullAlbums: j['pullAlbums'] != false,
         );
 }

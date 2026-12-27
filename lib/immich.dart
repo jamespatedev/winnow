@@ -18,14 +18,14 @@ class ImmichConfig {
     this.wifiOnly = false,
     this.videos = true,
     this.raw = true,
-    this.background = 'off',
+    this.background = 'charging',
     this.pullAlbums = true,
   });
 
   /// Use the albums already in Immich: they become Winnow albums to file into.
   final bool pullAlbums;
 
-  /// Upload while Winnow is closed (Android, about every 15 minutes): 'off', 'charging' (only while charging) or
+  /// Upload while Winnow is closed (Android, about every 15 minutes): 'off', 'charging' (only while charging; the default) or
   /// 'always'.
   final String background;
 
@@ -91,7 +91,7 @@ class ImmichConfig {
           wifiOnly: j['wifiOnly'] == true,
           videos: j['videos'] != false,
           raw: j['raw'] != false,
-          background: (j['background'] as String?) ?? 'off',
+          background: (j['background'] as String?) ?? 'charging',
           pullAlbums: j['pullAlbums'] != false,
         );
 }
