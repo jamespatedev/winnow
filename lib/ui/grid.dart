@@ -311,7 +311,7 @@ class _GridScreenState extends State<GridScreen> {
       const SizedBox(height: 4),
       AlbumBar(
         albums: s.gridAlbums,
-        more: s.quietAlbums,
+        more: s.searchAlbums,
         label: chipLabel,
         isTarget: (a) => a.id == target?.id,
         // Only chooses the album; the Move button below does the moving.

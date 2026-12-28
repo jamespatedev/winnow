@@ -1427,6 +1427,17 @@ class AppState extends ChangeNotifier {
     return s != null && s > t;
   }
 
+  /// Dated, and its dates start after the photo was taken: left out of the bar (search still finds it). An undated
+  /// album's start is only a guess from its oldest photo, so it stays.
+  bool _datedAfter(Album a, int? t) => t != null && !a.monthly && a.start != null && a.start! > t;
+
+  /// Every album search can find (the bar shows only some): all but retired month albums and the catch-alls, which
+  /// the bar's month chip stands for.
+  List<Album> get searchAlbums => [
+        for (final a in albums)
+          if (!a.retired && !a.monthly) a,
+      ];
+
   /// Its dates overlap the photo's month, or it holds a photo from that month.
   bool _inMonth(Album a, int t) {
     final lo = startOfMonth(t), hi = endOfMonth(t);
@@ -1479,11 +1490,11 @@ class AppState extends ChangeNotifier {
 
   /// The chosen album first, then the album used last, then albums that match the photo's month (their dates cover
   /// it, they hold a photo within 5 days, or one from that month), then its catch-all, then the rest by last use.
-  /// Albums that start after the photo was taken are left out (search still finds them).
+  /// Dated albums that start after the photo was taken are left out (search still finds them).
   List<Album> get barAlbums {
     final t = target;
     final taken = group.firstOrNull?.taken;
-    final recent = recentFor(taken).where((a) => a.id == t?.id || !_after(a, taken)).toList();
+    final recent = recentFor(taken).where((a) => a.id == t?.id || !_datedAfter(a, taken)).toList();
     final month = recent.where((a) => a.monthly).firstOrNull;
     final last = recent.where((a) => a.id != t?.id).firstOrNull;
     bool covers(Album a) => taken != null && a.start != null && a.start! <= taken && (a.end == null || taken <= a.end!);
@@ -2274,7 +2285,7 @@ class AppState extends ChangeNotifier {
 
   List<Album> get gridAlbums {
     final t = gridTarget;
-    final recent = recentFor(gridBasis).where((a) => a.id == t?.id || !_after(a, gridBasis)).toList();
+    final recent = recentFor(gridBasis).where((a) => a.id == t?.id || !_datedAfter(a, gridBasis)).toList();
     final dated = _quietFor(gridBasis);
     final front = [?t, ...dated.where((a) => a.id != t?.id)];
     return [...front, ...recent.where((a) => !front.any((f) => f.id == a.id))];
